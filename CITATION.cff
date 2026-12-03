@@ -9,4 +9,5 @@ authors:
 version: 0.9.0
 date-released: 2026-12-03
 license: MIT
-# repository-code and doi: added when the repository is published and the first release is archived.
+repository-code: "https://github.com/sams808/HALO"
+# doi: added when the first release is archived.

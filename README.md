@@ -17,15 +17,14 @@ Every candidate that was tried stays in the output with the reason it was retain
 described in [docs/METHOD.md](docs/METHOD.md), the functions in [docs/API.md](docs/API.md). Assistants and scripts
 that drive HALO should read [AGENTS.md](AGENTS.md).
 
-Status: version 0.9.0, in development, not released yet. The engine and the command line are complete; the desktop
-interface (`halo gui`) is being added. See [CHANGELOG.md](CHANGELOG.md).
+Status: version 0.9.0, in development, not released yet. See [CHANGELOG.md](CHANGELOG.md).
 
 ## Installation
 
 Python 3.11 or later.
 
 ```
-git clone <repository URL>
+git clone https://github.com/sams808/HALO.git
 cd HALO
 pip install -e .            # command line and Python API
 pip install -e .[gui]       # with the desktop interface
