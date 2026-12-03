@@ -112,6 +112,9 @@ def test_manifest_records_steps_options_inputs_and_outputs(project):
         m = json.load(fh)
     assert m["format"] == "prism-saxs-manifest" and set(m["steps"]) == set(pl.STEPS)
     assert "halosaxs" in m["code"] and m["config"]["output_dir"] == "out"
+    for step, entry in m["steps"].items():                           # each step keeps what IT ran with
+        assert entry["code"]["halosaxs"] == m["code"]["halosaxs"] and "libraries" in entry["code"], step
+        assert entry["config"]["output_dir"] == "out" and "config_dir" in entry, step
     red = m["steps"]["reduce"]
     assert red["options"]["axis_exclusion_deg"] == 20.0 and red["notes"]["classes"]["opaque"] == 1
     assert any(i["path"].endswith("pairs.csv") for i in red["inputs"]) and all(o["size"] > 0 for o in red["outputs"])

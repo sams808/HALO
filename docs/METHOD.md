@@ -36,8 +36,13 @@ loader (`halosaxs.core.loader.load_tabular_curve`) picks the columns by name, ca
 | smeared flags | `smeared…`, `…smear…flag…` | optional | 1 where a Gaussian dQ under-represents the beam. Those points are left out of the `nosmear` variant. |
 
 Every other column, text included, is kept with the curve. Rows with a non-finite q or I, or with q ≤ 0, are dropped
-and counted, never silently. Plain two- or three-column files (q, I, σ) also load in the Curves tab, but they carry
-no dQ.
+and counted, never silently. Files without column names are read by position: column 1 = q, 2 = I, 3 = σ, 4 = dQ (the last two when present).
+Columns may be separated by blanks, tabs, commas or semicolons. Every line that does not hold a positive q and a
+number for I is dropped and counted, and the log says the file was read by position.
+
+**q unit.** q is taken in 1/Å unless the column name says 1/nm. For a file in 1/nm whose column name does not say so,
+set `"q_unit": "1/nm"` in the `curves` block: q and an unlabelled dQ are divided by 10, and the log records it.
+`"q_unit": "1/A"` forces the opposite. Nothing is converted on a guess.
 
 Three inputs make a fit much more informative:
 
@@ -83,7 +88,8 @@ halo fit project.json
 
 `fit` runs fit → robustness → figures → tables. `run project.json --steps …` runs any subset of inventory, reduce,
 describe, fit, robustness, figures and tables. Each step reads the files of the previous one, so any step reruns
-alone. `manifest.json` records the code version, options, inputs, outputs and timings of every step. A project can
+alone. `manifest.json` records, for every step, the code version (package, git commit and whether the checkout had
+uncommitted changes, library versions), the project settings, options, inputs, outputs and timings. A project can
 also start from raw 2D frames (`init --frames-root …`); the inventory and reduce steps then produce the curves.
 
 A complete example. Paths are relative to the project file, and §6 lists every key. The density is that of corundum
@@ -240,7 +246,7 @@ Outputs of a project run, under `output_dir`:
 | `fits_robustness.csv` | One row per (curve, variant, parameter) |
 | `tables/<base>.xlsx`, `.csv`, `.md` | Sheets *summary*, *models* (every candidate with its verdict), *parameters*, *robustness*, *notes* (the method in five lines). The csv files are Excel-safe ASCII. |
 | `figures/` | Grid of curves, fit panels (I or I q⁴), trends against your x-value |
-| `manifest.json` | Code version, options, inputs, outputs and timings of every step |
+| `manifest.json` | For every step: code and library versions, project settings, options, inputs (size, date), outputs, timings |
 
 How to read them:
 
@@ -297,7 +303,7 @@ Unknown keys and unknown families are rejected with an error, never ignored.
 | Key | Content |
 |---|---|
 | `name` | Project name |
-| `curves` | Reduced curves: `dir`, `pattern` (glob, default `*.dat`), `name_regex` (group 1 = curve name), `exclude_regex`, optional `q_col` / `i_col` / `sigma_col` / `dq_col`. Without this block the curves come from the reduce step. |
+| `curves` | Reduced curves: `dir` + `pattern` (glob, default `*.dat`) and/or `files` (a list of paths), `name_regex` (group 1 = curve name), `exclude_regex`, optional `q_col` / `i_col` / `sigma_col` / `dq_col`, `q_unit` (`"1/A"` or `"1/nm"`). Unknown keys are an error, and so are two curves with the same name. Without this block the curves come from the reduce step. |
 | `frames_roots`, `empty_pattern`, `calibrant_pattern`, `exclude_pattern`, `name_from`, `pairing`, `default_wavelength_A`, `reduction` | Raw-frame projects: inventory, pairing and reduction |
 | `samples_table`, `sample_key_regex`, `energy_ev` | csv with `sample` plus `mu_mm`, or `composition` + `density_g_cm3`, plus any columns the blocks below refer to |
 | `output_dir` | Where everything is written |

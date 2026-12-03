@@ -29,6 +29,8 @@ The gate is what distinguishes HALO from a general fitting program. Do not bypas
 - A q column in 1/nm is divided by 10 on load, only when its name says so (`q_nm`, `q_invnm`). An unlabelled q
   column is taken as 1/Å. If a user's file is in 1/nm with a column called `q`, every size comes out 10 times wrong
   with no warning. Check the q range: a laboratory SAXS curve typically spans about 0.002 to 0.5 1/Å.
+  For such a file, declare the unit in the project (`"q_unit": "1/nm"` in the `curves` block). Never rescale the
+  file by hand or assume the unit: read the header or ask.
 - dQ must be the Gaussian σ. If the reduction software wrote a FWHM, divide by 2.355 first.
 - Sizes do not depend on the intensity scale. Volume fractions do: they need absolute intensities and a contrast.
 
@@ -83,8 +85,10 @@ What the loaders do to the data, so you can tell the user:
   `excluded_reason` in every fit).
 - **A curve with no σ column gets σ = 3 % of I.** This is documented but not logged. χ² and BIC then have no
   statistical meaning; say so in any report.
-- `load_curve` (plain two- or three-column files) sorts by q and drops non-finite rows and duplicate q values
-  without counting them. Prefer named-column files.
+- A file without column names is read by position (q, I, σ, dQ). Every line without a positive q and a number for I
+  is dropped and counted, and the log says "read by position". Check that the columns really are in that order.
+- `load_curve` is an older reader kept for reduced `.dat` files; it sorts by q and drops non-finite rows and
+  duplicate q values without counting them. Projects do not use it.
 - The gate ratio is computed only where the sample's q range overlaps the reference's; points outside are dropped
   without a count.
 
@@ -95,7 +99,7 @@ JSON. Paths are relative to the file. Keys starting with `_` are comments. Unkno
 | Key | Content |
 |---|---|
 | `name` | Project name |
-| `curves` | `dir`, `pattern` (glob, default `*.dat`), `name_regex` (group 1 = curve name), `exclude_regex`, optional `q_col`, `i_col`, `sigma_col`, `dq_col` |
+| `curves` | `dir` + `pattern` (glob, default `*.dat`) and/or `files` (list of paths), `name_regex` (group 1 = curve name), `exclude_regex`, optional `q_col`, `i_col`, `sigma_col`, `dq_col`, `q_unit` (`"1/A"` or `"1/nm"`) |
 | `samples_table` | csv with a `sample` column matching the curve names, plus `composition`, `density_g_cm3` or `mu_mm`, and any column other blocks refer to |
 | `sample_key_regex`, `energy_ev` | Map curve names to table rows; photon energy for absorption |
 | `output_dir` | Where everything is written |
@@ -216,7 +220,7 @@ Model parameter bounds (sizes follow the measured window, because a length outsi
 | `fits_robustness.csv` | One row per (curve, variant, parameter) |
 | `tables/<base>.xlsx`, `.csv`, `.md` | Sheets: summary, models (every candidate and its verdict), parameters, robustness, notes |
 | `figures/` | Curve grid, fit panels (I or I q⁴), trends |
-| `manifest.json` | Package version, git commit and dirty flag, library versions, options, inputs (size, date), outputs, timings |
+| `manifest.json` | For every step separately: package version, git commit and dirty flag, library versions, project settings, options, inputs (size, date), outputs, timings |
 
 Rules for reporting a result to a user. Follow them even when the user would prefer a cleaner story.
 

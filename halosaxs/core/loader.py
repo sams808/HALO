@@ -330,6 +330,96 @@ def load_tabular_curve(
     return curve
 
 
+POSITIONAL_COLUMNS = ("q", "I", "sigma", "dQ")
+
+
+def load_positional_curve(path: str, file_role: str = "sample") -> Curve:
+    """Load a table WITHOUT column names: column 1 = q, 2 = I, 3 = sigma (if present), 4 = dQ (if present).
+
+    Columns are separated by blanks, tabs, commas or semicolons (so a decimal comma is not supported). Comment lines
+    are skipped. Every other line that does not hold a positive number for q and a number for I (a text header, a short
+    row, a non-finite value) is dropped and COUNTED in ``curve.metadata["n_dropped"]``. Rows are sorted by q;
+    duplicate q values are kept. q is taken as 1/Å (see ``load_any_curve`` to declare 1/nm). The metadata carry the
+    same keys as ``load_tabular_curve`` plus ``"positional": True``.
+    """
+    import re as _re
+
+    header_lines: List[str] = []
+    table: List[List[float]] = []
+    n_rejected = 0
+    with open(path, "r", encoding="utf-8-sig", errors="replace") as fh:
+        for raw in fh.read().splitlines():
+            s = raw.strip()
+            if not s or s.startswith(COMMENT_PREFIXES):
+                header_lines.append(raw)
+                continue
+            tokens = [tok for tok in _re.split(r"[,;\t]|\s+", s) if tok != ""]
+            values: List[float] = []
+            for tok in tokens[:4]:
+                try:
+                    values.append(float(tok))
+                except ValueError:
+                    values.append(float("nan"))
+            if len(values) < 2 or not (np.isfinite(values[0]) and np.isfinite(values[1]) and values[0] > 0):
+                n_rejected += 1                                   # a text line, a short row, a non-finite or q <= 0 row
+                continue
+            table.append(values + [float("nan")] * (4 - len(values)))
+    if len(table) < 2:
+        raise ValueError(f"{path}: fewer than two rows with a positive q and a number for I in columns 1 and 2")
+    arr = np.asarray(table, dtype=float)
+    order = np.argsort(arr[:, 0], kind="stable")
+    arr = arr[order]
+    q, intensity = arr[:, 0], arr[:, 1]
+    sigma = arr[:, 2] if np.isfinite(arr[:, 2]).any() else None
+    dq = arr[:, 3] if np.isfinite(arr[:, 3]).any() else None
+    n_dropped = int(n_rejected)
+    n_columns = 2 + int(sigma is not None) + int(dq is not None)
+    metadata = extract_metadata_from_header(header_lines)
+    metadata.update({"columns": {}, "q_col": "column 1", "i_col": "column 2",
+                     "sigma_col": None if sigma is None else "column 3", "dq_col": None if dq is None else "column 4",
+                     "n_dropped": n_dropped, "dq": dq, "q_unit_converted": None, "positional": True})
+    curve = Curve(q=q, intensity=intensity, sigma=sigma, name=Path(path).stem,
+                  path=str(Path(path).resolve()), header_lines=header_lines, metadata=metadata,
+                  transmission=metadata.get("transmission"), thickness_mm=metadata.get("thickness_mm"), file_role=file_role)
+    curve.record("load_positional", path=str(path), n_columns=n_columns, n_dropped=n_dropped)
+    return curve
+
+
+def load_any_curve(path: str, q_col: Optional[str] = None, i_col: Optional[str] = None, sigma_col: Optional[str] = None,
+                   dq_col: Optional[str] = None, q_unit: Optional[str] = None, file_role: str = "sample") -> Curve:
+    """``load_tabular_curve`` when the file names its columns, else ``load_positional_curve``.
+
+    ``q_unit``: ``None`` keeps what the loader decided (1/nm only when the q column is named so), ``"1/nm"`` declares
+    q (and an unlabelled dQ) in 1/nm and divides them by 10, ``"1/A"`` declares 1/Å and undoes a conversion made
+    from the column name. The decision is recorded in ``curve.metadata["q_unit_converted"]``.
+    """
+    if q_unit not in (None, "1/A", "1/nm"):
+        raise ValueError(f"q_unit must be '1/A' or '1/nm', not {q_unit!r}")
+    explicit = any(c is not None for c in (q_col, i_col, sigma_col, dq_col))
+    try:
+        curve = load_tabular_curve(path, q_col=q_col, i_col=i_col, sigma_col=sigma_col, dq_col=dq_col, file_role=file_role)
+    except ValueError as exc:
+        if explicit or "cannot identify q / I columns" not in str(exc):
+            raise
+        curve = load_positional_curve(path, file_role=file_role)
+    if q_unit is None:
+        return curve
+    converted = bool(curve.metadata.get("q_unit_converted"))
+    dq_named_per_A = str(curve.metadata.get("dq_col") or "").lower() in DQ_PER_A
+    if q_unit == "1/nm" and not converted:
+        curve.q = np.asarray(curve.q, float) * 0.1
+        if curve.metadata.get("dq") is not None and not dq_named_per_A:
+            curve.metadata["dq"] = np.asarray(curve.metadata["dq"], float) * 0.1
+        curve.metadata["q_unit_converted"] = "1/nm -> 1/A (declared)"
+    elif q_unit == "1/A" and converted:
+        curve.q = np.asarray(curve.q, float) * 10.0
+        if curve.metadata.get("dq") is not None and not dq_named_per_A:
+            curve.metadata["dq"] = np.asarray(curve.metadata["dq"], float) * 10.0
+        curve.metadata["q_unit_converted"] = None
+    curve.record("q_unit_declared", q_unit=q_unit)
+    return curve
+
+
 # ---------------------------------------------------------------------------
 # Exports
 # ---------------------------------------------------------------------------

@@ -48,6 +48,10 @@ Log = Callable[[str], None]
 FIT_KEYS = ("options", "references", "contrast", "tags", "robustness_variants")
 
 
+CURVES_KEYS = ("dir", "pattern", "files", "name_regex", "exclude_regex", "q_col", "i_col", "sigma_col", "dq_col",
+               "q_unit")
+
+
 # ------------------------------------------------------------------------------------ config
 @dataclass
 class ProjectConfig:
@@ -211,12 +215,16 @@ class Manifest:
 
     def record(self, step: str, config: ProjectConfig, options: Dict[str, object], inputs: Sequence[str], outputs: Sequence[str],
                seconds: float, notes: Optional[Dict[str, object]] = None) -> None:
-        self.data["code"] = code_version()
+        # Every step keeps the code version and the project settings IT ran with: steps of one folder can be run
+        # months apart, with different versions. The top-level entries are those of the last step run.
+        code = code_version()
+        self.data["code"] = code
         self.data["config"] = config.to_dict()
         self.data["config_dir"] = config.base_dir
         self.data.setdefault("steps", {})[step] = {
             "finished": time.strftime("%Y-%m-%d %H:%M:%S"), "seconds": round(float(seconds), 2), "options": options,
-            "inputs": [_file_info(p) for p in inputs], "outputs": [_file_info(p) for p in outputs], "notes": notes or {}}
+            "inputs": [_file_info(p) for p in inputs], "outputs": [_file_info(p) for p in outputs], "notes": notes or {},
+            "code": code, "config": config.to_dict(), "config_dir": config.base_dir}
         with open(self.path, "w", encoding="utf-8") as fh:
             json.dump(self.data, fh, indent=1, default=str)
 
@@ -263,20 +271,32 @@ def _load_reduced(cfg: ProjectConfig):
 
 def _curve_set(cfg: ProjectConfig, log: Log = print) -> Tuple[Dict[str, object], List[str]]:
     """``{name: Curve}`` and the input paths: the external ``curves`` block when defined, else the reduce output."""
-    from .loader import load_tabular_curve
+    from .loader import load_any_curve
 
     if cfg.curves:
         spec = dict(cfg.curves)
-        folder = cfg.resolve(spec.get("dir"))
-        if not folder or not os.path.isdir(folder):
-            raise FileNotFoundError(f"curves.dir {folder!r} does not exist")
+        unknown = [k for k in spec if k not in CURVES_KEYS]
+        if unknown:
+            raise KeyError(f"unknown 'curves' keys {unknown}; known: {list(CURVES_KEYS)}")
         pattern = str(spec.get("pattern", "*.dat"))
         name_re = spec.get("name_regex")
         exclude = spec.get("exclude_regex")
+        candidates: List[str] = []
+        if spec.get("dir"):
+            folder = cfg.resolve(spec.get("dir"))
+            if not folder or not os.path.isdir(folder):
+                raise FileNotFoundError(f"curves.dir {folder!r} does not exist")
+            candidates += [os.path.join(folder, fn) for fn in sorted(os.listdir(folder)) if fnmatch.fnmatch(fn, pattern)]
+        elif not spec.get("files"):
+            raise FileNotFoundError("the 'curves' block needs 'dir' or 'files'")
+        for f in spec.get("files") or []:
+            path = cfg.resolve(f)
+            if not path or not os.path.isfile(path):
+                raise FileNotFoundError(f"curves.files entry {f!r} does not exist")
+            candidates.append(path)
         curves, paths = {}, []
-        for fn in sorted(os.listdir(folder)):
-            if not fnmatch.fnmatch(fn, pattern):
-                continue
+        for path in candidates:
+            fn = os.path.basename(path)
             if exclude and re.search(str(exclude), fn):
                 continue
             stem = os.path.splitext(fn)[0]
@@ -286,16 +306,24 @@ def _curve_set(cfg: ProjectConfig, log: Log = print) -> Tuple[Dict[str, object],
                 if not m:
                     continue
                 name = m.group(1) if m.groups() else m.group(0)
-            path = os.path.join(folder, fn)
-            c = load_tabular_curve(path, q_col=spec.get("q_col"), i_col=spec.get("i_col"), sigma_col=spec.get("sigma_col"),
-                                   dq_col=spec.get("dq_col"))
+            if name in curves:
+                raise ValueError(f"two curves are named {name!r} ({curves[name].path} and {path}); "
+                                 "rename a file or change curves.name_regex")
+            c = load_any_curve(path, q_col=spec.get("q_col"), i_col=spec.get("i_col"), sigma_col=spec.get("sigma_col"),
+                               dq_col=spec.get("dq_col"), q_unit=spec.get("q_unit"))
             c.name = name
+            if c.metadata.get("positional"):
+                log(f"  {name}: no column names; read by position (q, I"
+                    f"{', sigma' if c.sigma is not None else ''}{', dQ' if c.metadata.get('dq') is not None else ''})")
+            if spec.get("q_unit"):
+                log(f"  {name}: q declared in {spec['q_unit']}")
             if c.metadata.get("n_dropped"):
                 log(f"  {name}: {c.metadata['n_dropped']} row(s) dropped (non-finite or q <= 0)")
             curves[name] = c
             paths.append(path)
         if not curves:
-            raise FileNotFoundError(f"no file matching {pattern!r} (name_regex {name_re!r}) in {folder}")
+            raise FileNotFoundError(f"no curve file found (pattern {pattern!r}, name_regex {name_re!r}, "
+                                    f"dir {spec.get('dir')!r}, {len(spec.get('files') or [])} listed files)")
         return curves, paths
     reduced = _load_reduced(cfg)
     return {n: r.usable_curve() for n, r in reduced.items()}, [r.dat_path for r in reduced.values()]
@@ -439,6 +467,13 @@ def tags_for(cfg: ProjectConfig, curves: Dict[str, object]) -> Dict[str, Dict[st
     return out
 
 
+
+def _table_inputs(cfg: ProjectConfig) -> List[str]:
+    """The samples table, when the project has one: references, contrasts and tags can come from it."""
+    path = cfg.resolve(cfg.samples_table) if cfg.samples_table else None
+    return [path] if path and os.path.exists(path) else []
+
+
 def fit_inputs(cfg: ProjectConfig, log: Log = print):
     """The CurveInputs of the project (curves, references, contrasts, tags) and the input paths."""
     from .fit_workflow import CurveInput
@@ -560,7 +595,7 @@ def step_fit(cfg: ProjectConfig, progress: Progress = None, log: Log = print) ->
         g = cr.gate
         log(f"  {name:20s} gate {g.method}{' PASS' if g.passed else ''}{f' (peak {g.peak:.3g})' if np.isfinite(g.peak) else ''}"
             f" -> {cr.retained:12s} chi2_r {f.redchi:5.2f}")
-    return {"outputs": [jpath, cpath] + curve_files, "inputs": paths, "options": opts.to_dict(),
+    return {"outputs": [jpath, cpath] + curve_files, "inputs": paths + _table_inputs(cfg), "options": opts.to_dict(),
             "notes": {"n_curves": len(result.curves), "n_structural": int(sum(c.structural for c in result.curves.values())),
                       "null_max": result.null_max}}
 
@@ -582,7 +617,7 @@ def step_robustness(cfg: ProjectConfig, progress: Progress = None, log: Log = pr
             log(f"  {name:20s} {cr.retained:12s} primary {'robust' if fl.get('robust_primary') else 'NOT robust'}"
                 + (f", second {'robust' if fl.get('robust_second') else 'NOT robust'}" if fl.get("robust_second") is not None else "")
                 + (f"  [{fl.get('robustness_failures')}]" if fl.get("robustness_failures") else ""))
-    return {"outputs": [jpath, rpath, cpath], "inputs": [jpath] + paths, "options": {"variants": list(variants)},
+    return {"outputs": [jpath, rpath, cpath], "inputs": [jpath] + paths + _table_inputs(cfg), "options": {"variants": list(variants)},
             "notes": {"n_rows": int(len(df))}}
 
 
@@ -771,3 +806,9 @@ def run(config: ProjectConfig, steps: Sequence[str] = STEPS, progress: Progress 
                         info.get("notes"))
         log(f"  done in {time.time() - t0:.1f} s")
     return manifest
+
+
+# ------------------------------------------------------------------------------------ public names
+curve_set = _curve_set                      # (cfg, log) -> ({name: Curve}, [paths])
+file_info = _file_info                      # path -> {"path", "size", "mtime"} as stored in the manifest
+write_curve_fits = _write_curve_fits        # one csv per fitted curve

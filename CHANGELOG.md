@@ -12,3 +12,8 @@
 - `halo compare STORED RERUN`: whether a rerun reproduces a stored output folder (identical / equivalent / different).
 - `halo gui`: the desktop interface. `halo --version`.
 - `AGENTS.md`: usage, options, limits and reporting rules for assistants that drive the program.
+- Curve files without column names are read by position (q, I, σ, dQ), with every rejected line counted. The
+  `curves` block accepts a list of `files` and a declared `q_unit` (`"1/A"` or `"1/nm"`), and rejects unknown keys
+  and duplicate curve names.
+- The manifest records the code version and the project settings of each step separately, and the fit and
+  robustness steps record the samples table among their inputs.
