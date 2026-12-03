@@ -1,0 +1,12 @@
+cff-version: 1.2.0
+message: "If you use HALO, please cite it as below."
+title: "HALO: small-angle X-ray scattering of powders and glasses in absolute units"
+type: software
+authors:
+  - family-names: Soudani
+    given-names: Sami
+    orcid: "https://orcid.org/0009-0001-9301-2566"
+version: 0.9.0
+date-released: 2026-12-03
+license: MIT
+# repository-code and doi: added when the repository is published and the first release is archived.

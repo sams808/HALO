@@ -1,0 +1,14 @@
+# Changelog
+
+## 0.9.0 (2026-12-03)
+- The SAXS engine of PRISM (github.com/sams808/PRISM, commit de9586e) as a standalone package: `halosaxs`, command
+  `halo`. Fit engine, workflow, frame reduction, descriptors, figures, tables and their tests are moved with only
+  their import lines changed. A rerun of the reference project gives the stored tables to the last digit.
+- Not carried over: the 1D empty-subtraction reduction, the manual Guinier / Porod / pseudo-Bragg analysis, WAXS peak
+  fitting and the pyFAI full-azimuth reduction.
+- The run manifest records the package version, the git commit of a source checkout with a dirty flag, and the
+  versions of Python, numpy, scipy, lmfit, pandas, matplotlib, xraydb and fabio.
+- `halo demo FOLDER`: a synthetic series with known parameters and its project file.
+- `halo compare STORED RERUN`: whether a rerun reproduces a stored output folder (identical / equivalent / different).
+- `halo gui`: the desktop interface. `halo --version`.
+- `AGENTS.md`: usage, options, limits and reporting rules for assistants that drive the program.

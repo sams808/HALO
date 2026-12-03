@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+build/
+dist/
+.pytest_cache/
+*.spec.bak
+output/
+*.log
+.venv-halo/
+
+AUDIT.md
