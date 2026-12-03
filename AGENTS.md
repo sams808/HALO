@@ -59,6 +59,10 @@ halo run project.json --steps describe fit robustness figures tables
 From raw detector frames: `halo init project.json --frames-root DIR`, then the `inventory` and `reduce` steps come
 first. Exit codes: 0 success, 1 error, 2 finished with unpaired sample frames.
 
+From sample-changer runs with their own direct beam, blanks, dark and calibrant ("holders"), to absolute merged
+curves and on to the fits: `halo init project.json --holders DIR [DIR ...]`, then `halo run project.json`. See
+section 13. Exit code 2 there means that frames could not be classified.
+
 Run time: a curve that fails the gate takes seconds. A curve that passes gets up to 20 structural fits, each from 10
 starts, and takes minutes. A 42-curve series took 43 minutes on a laptop. Do not kill a quiet run; progress lines are
 printed per candidate.
@@ -72,9 +76,9 @@ Named-column text tables (tab, comma or whitespace separated, `#` comment lines 
 
 | Quantity | Column names recognised | Needed |
 |---|---|---|
-| q | `q`, `q_A`, `q_invA`, `q_1/A`, `q(1/A)`; `q_nm`, `q_invnm` | yes |
-| I | `I`, `I_cm`, `intensity`, `I_abs`, `dsigma_domega`, `corrected` | yes |
-| σ | `sigma`, `sigma_total_cm`, `sigma_cm`, `dI`, `err`, `error`, `sigma_corrected`, `Idev` | recommended |
+| q | `q`, `q_A`, `q_invA`, `q_1/A`, `q(1/A)`, `q(A-1)`; `q_nm`, `q_invnm` | yes |
+| I | `I`, `I_cm`, `intensity`, `I_abs`, `dsigma_domega`, `corrected`, `I(q)` | yes |
+| σ | `sigma`, `sigma_total_cm`, `sigma_cm`, `dI`, `err`, `error`, `sigma_corrected`, `Idev`, `Sig(q)` | recommended |
 | statistical σ | `sigma_stat…`, `dI_stat…` | optional (`stat` robustness variant) |
 | dQ | `dQ`, `dQ_A`, `dQ_invA`, `sigma_q`, `Qdev` | optional (turns on resolution smearing) |
 | smeared flag | `smeared…`, `…smear…flag…` | optional (points left out of the `nosmear` variant) |
@@ -99,6 +103,7 @@ JSON. Paths are relative to the file. Keys starting with `_` are comments. Unkno
 | Key | Content |
 |---|---|
 | `name` | Project name |
+| `holders` | Raw-holder project: `dirs`, `names`, `options`, `role_overrides`, `samples_table`, `write_frames` (section 13). One source of curves per project: `holders`, `curves` or `frames_roots` |
 | `curves` | `dir` + `pattern` (glob, default `*.dat`) and/or `files` (list of paths), `name_regex` (group 1 = curve name), `exclude_regex`, optional `q_col`, `i_col`, `sigma_col`, `dq_col`, `q_unit` (`"1/A"` or `"1/nm"`) |
 | `samples_table` | csv with a `sample` column matching the curve names, plus `composition`, `density_g_cm3` or `mu_mm`, and any column other blocks refer to |
 | `sample_key_regex`, `energy_ev` | Map curve names to table rows; photon energy for absorption |
@@ -274,7 +279,9 @@ After the run:
 
 - Numbers first. The regression reference is a full fit of a real series whose stored tables the code must reproduce
   exactly. After any change to `models`, `physical_fit`, `fit_workflow`, `contrast`, `resolution`, `loader` or
-  `pipeline`, rerun it and compare every parameter, uncertainty, BIC and retained model. A changed retained model, or
+  `pipeline`, rerun it and compare every parameter, uncertainty, BIC and retained model. After any change to
+  `holder`, `holder_reduce` or `holder_merge`, run `tests/test_holder_reference.py` with its three environment
+  variables: the merged files must stay identical in every printed digit. A changed retained model, or
   a parameter moved beyond its stored uncertainty, stops the work: report it.
 - Multistart least squares on these models is sensitive to last-digit changes. Reordering a sum or changing a
   constant in the last digit can move a fit to another minimum. Treat "harmless" refactors of the model functions as
@@ -285,3 +292,51 @@ After the run:
 - Run `pytest` before proposing a change. The suite takes about five minutes.
 - File-format identifiers inside output files (`prism-saxs-manifest`, the fit-workflow format string) are kept from
   the program HALO was extracted from, so that older result files still load. Do not rename them casually.
+
+## 13. From detector frames to absolute curves (holders)
+
+Method, formulas and the full options table: `docs/METHOD.md`, section 10. What you need to drive it:
+
+```
+halo init project.json --holders run_1 run_2      # one folder per sample-changer run
+#   edit: samples_table (sample, mu_mm or composition + density_g_cm3), holders.options, holders.role_overrides
+halo inventory --config project.json              # inventory.csv + unclassified.csv; exit 2 if any frame is unclassified
+halo reduce --config project.json                 # inventory + reduce -> reduced/merged/<sample>_merged.dat
+halo run project.json                             # ... then describe, fit, robustness, figures, tables
+```
+
+What the reduction decides, in order: role, spot and configuration of every frame from its header; dark rate from
+the dark frame; distance of each configuration from the calibrant rings; per frame the intensity normalised by its
+own direct beam, minus the blank interpolated in time; T from the whole detector and `t_eff = -ln T / mu`;
+dSigma/dOmega in 1/cm; usable rings; then per sample the mean of the spots, the spot spread, the resolution and the
+merge of the configurations with no scale factor.
+
+Check, and tell the user, before any fit:
+
+1. `unclassified.csv`. A frame the inventory could not classify is left out, never guessed. Fix it with
+   `holders.role_overrides` (`{"<holder>/<file>": {"role", "sample", "spot", "configuration"}}`), or exclude it.
+2. `reduced/exclusions.csv`: every frame left out or rejected with its reason (no blank for its configuration, no mu
+   for its sample, T below `t_min`, too few usable rings) and every fallback (no dark frame: dark taken as 0).
+3. `reduced/standards_qc.csv`: distances within a fraction of a percent of nominal, and from the calibrant (the
+   note says "nominal" when no ring was fitted); dark rate; drift of the blank flux.
+4. `reduced/samples_qc.csv`: T inside the measurable window, overlap ratios between configurations near 1, flags.
+5. The header of a merged file states T, mu and t_eff. The intensity is proportional to 1/mu: a wrong composition
+   or density is a wrong absolute scale, and nothing in the data reveals it.
+
+Traps:
+
+- The defaults (configurations, q ranges, hand-over, tail limits, pixel size, mask sizes) belong to one laboratory
+  instrument. On another one they are wrong, not approximate. Set `holders.options.configurations` first.
+- The configuration comes from the header distance, not from the label. Two configurations at the same distance
+  need `collimation_mm`, or their frames are unclassified.
+- `sigma_total_cm` contains the spot spread; `sigma_stat_cm` is counting statistics only. One-spot samples carry the
+  series median spread; in a run with no two-spot sample there is no spread term at all and the sample is flagged.
+- The series median spread couples the samples: a one-spot sample's `sigma_total_cm`, and its merged intensity where
+  two configurations overlap, depend on which holders were reduced together. Reduce the whole series in one project.
+- `T >= 1` is not rejected (only `T < t_min`): read the transmissions in `reduced/frames_qc.csv`.
+- Points with `smeared_gt5pct = 1` are real data inflated by the beam size. Fit them with smearing or leave them
+  out; do not interpret an upturn there.
+- A sample name may appear in one holder only. The standard is reduced and reported, never used to rescale.
+- The absolute scale needs no standard, but it has not been audited against a certified one by this code: say so
+  when a volume fraction depends on it.
+- Raw folders are read only. `reduced/` is rewritten by every run of the reduce step.

@@ -17,3 +17,9 @@
   and duplicate curve names.
 - The manifest records the code version and the project settings of each step separately, and the fit and
   robustness steps record the samples table among their inputs.
+- Raw-holder projects (`holders` block, `halo init --holders DIR ...`): frames of sample-changer runs (direct beam,
+  blanks, dark, distance calibrant, samples in several configurations) are reduced to absolute merged curves with
+  total and statistical uncertainties, resolution and smeared flag, which the fit steps read as they are. Roles
+  come from the frame headers, with explicit overrides; every constant is an option; every frame left out is
+  listed with its reason (`halosaxs.core.holder`, `holder_reduce`, `holder_merge`; METHOD.md section 10).
+- The tabular loader recognises the column names of the instrument's 1D export (`q(A-1)`, `I(q)`, `Sig(q)`).

@@ -9,7 +9,7 @@ Conventions shared by all modules:
 
 - `halosaxs/core` is pure numpy / pandas / scipy / lmfit / matplotlib, with nothing Qt. `fabio`, `openpyxl` and `xraydb`
   are imported inside the functions that need them.
-- Thresholds live in option dataclasses (`ReductionOptions`, `DescriptorOptions`, `WorkflowOptions`) with `to_dict`
+- Thresholds live in option dataclasses (`ReductionOptions`, `HolderOptions`, `DescriptorOptions`, `WorkflowOptions`) with `to_dict`
   / `from_dict`. They are written into every `.dat` header, result file and pipeline manifest. `WorkflowOptions.from_dict`
   rejects unknown keys.
 - Every long step takes an optional `progress(i, n, message)` callback.
@@ -82,6 +82,40 @@ Conventions shared by all modules:
   descriptors and fits), `header_dict()`.
 - `reduce_pairs(pairs, options, mu_source, out_dir, progress, on_error, sasview_dir)`, `write_reduced_dat`,
   `load_reduced_dat`, `load_reduced_folder`, `summary_table`, `export_sasview`.
+
+## holder.py, holder_reduce.py, holder_merge.py
+
+Raw-holder reduction: frames of sample-changer runs to absolute merged curves (METHOD.md §10). New names carry their
+unit (`q_inv_A`, `distance_m`, `rate_cps`, `t_eff_mm`).
+
+- `HolderOptions` (`to_dict` / `from_dict`, unknown keys rejected; `configuration(name)`, `configuration_names`,
+  `merge_order`, `sigma_lambda_rel`) and `ConfigurationSpec(name, distance_m, tail_px, usable_q_inv_A,
+  merge_q_inv_A, collimation_mm)`. Every constant of the reduction is a field with the validated value as default.
+- `scan_holders(dirs, options, names, overrides, log) -> DataFrame`: the inventory (`INVENTORY_COLUMNS`), headers
+  only. Roles: `direct_beam`, `blank`, `dark`, `calibrant`, `standard`, `sample`, `unclassified`, `excluded`.
+  `label_of`, `classify_label`, `configuration_from_header` are the pieces; `check_inventory(inv, options)` validates
+  an edited table; `unclassified(inv)` lists what could not be classified.
+- `analyse_frame(path, exposure_s, distance_m, pixel_m, centre_xy_px, options) -> (metrics, profiles)`: mask counts,
+  centroid, `beam_rate_cps`, `full_rate_cps`, beam FWHM, and per 1-px ring the pixel count, Σ(counts / g) and
+  Σ(counts) for all azimuths and for the diagonal sectors.
+- `ring_profile(profiles, exposure_s, distance_m, wavelength_A, pixel_m, dark_rate_cps_px, which, n_rings)
+  -> (r_px, q_inv_A, rate_cps_px, sigma_cps_px, n_px)`.
+- `dark_rate_table(dark_rows, options)`, `calibrant_rings(rows, profiles, options)`, `calibrated_distance(rings)`.
+- `usable_single_run(ratio, i, sigma, r_px, options)`, `usable_union(ratio, i, sigma, tail_px, options)`.
+- `reduce_holder(inventory, holder, mu_for, nominal_thickness_mm, options, log, progress) -> HolderReduction`
+  (`frames`, `dark`, `dark_rate_cps_px`, `calibrant`, `distance_m`, `distance_source`, `blanks`, `summary`,
+  `curves[file]`, `exclusions`).
+- `q_grid(options)`, `rebin`, `weighted_mean`, `handover_factor(configuration, q, options)`,
+  `sigma_q(q, distance_m, fwhm_px, wavelength_A, pixel_m, options)`.
+- `frame_qc(summary, options)`, `resolution_table(holders)`, `combine(frames_qc, curves, resolution, options)
+  -> (per_config, merged, median_spread)`, `samples_table`, `standards_table`.
+- `reduce_holders(dirs, samples_table, options, names, overrides, key_regex, energy_ev, log, progress)
+  -> HolderSeries` runs the chain; `reduce_inventory(inventory, options, mu_for, nominal_thickness_mm)` does the same
+  from an inventory the caller edited; `samples_lookup(table, options)` builds the two callables (through `MuSource`).
+  `HolderSeries` has `inventory`, `holders`, `frames_qc`, `resolution`, `per_config`, `merged`, `median_spread`,
+  `samples_qc`, `standards_qc`, `exclusions`, `q_inv_A` and `merged_table(sample)`.
+- `write_merged`, `write_per_config`, `write_frames`, `write_outputs(series, out_dir, merged_dir, frames)`.
+  `MERGED_COLUMNS`, `PER_CONFIG_COLUMNS`, `FRAME_COLUMNS`, `MERGED_SUFFIX`.
 
 ## descriptors.py
 
@@ -192,11 +226,13 @@ D_vol_weighted, L_vol_scherrer and Rg_ensemble. Helpers: `sphere_amplitude`, `sc
 - `ProjectConfig` (`load` / `save` / `template` / `resolve` / `out`). Its fields cover:
   - raw frames: frames_roots, patterns, pairing;
   - a `curves` block for curves reduced elsewhere;
+  - a `holders` block for raw-holder projects (`HOLDERS_KEYS`); `inventory` and `reduce` dispatch on it, and
+    `curve_set` then returns the merged curves under `reduced/merged`. `to_dict` omits the key when it is not set;
   - samples_table, output_dir, the reduction / descriptors / fit blocks, series_table, figures, tables.
 - `STEPS`, `step_*`, `Manifest`, `run(config, steps, progress, log)`.
 - Fit inputs: `references_for`, `contrasts_for`, `tags_for`, `fit_inputs`.
 - Command line:
-  - `init CONFIG [--frames-root …] [--curves-dir DIR] [--output-dir …] [--force]`;
+  - `init CONFIG [--frames-root …] [--holders DIR …] [--curves-dir DIR] [--output-dir …] [--force]`;
   - `run CONFIG [--steps …]`;
   - `fit CONFIG [--no-robustness] [--no-figures]`;
   - `quick CURVE [--reference REF] [--contrast DRHO] [-o OUT] [--iq4] [--families …] [--no-second-population]
@@ -204,4 +240,4 @@ D_vol_weighted, L_vol_scherrer and Rg_ensemble. Helpers: `sphere_amplitude`, `sc
   - `inventory` / `reduce` (with `--config` or explicit roots);
   - `sasview CURVES_DIR`.
 
-  Exit codes: 0 success, 1 error, 2 unpaired samples.
+  Exit codes: 0 success, 1 error, 2 unpaired samples (holders project: unclassified frames).

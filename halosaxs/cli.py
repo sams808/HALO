@@ -3,8 +3,9 @@ project file (halosaxs.core.pipeline) or run on single curves.
 
 Usage::
 
-    halo init CONFIG.json [--frames-root DIR ...] [--curves-dir DIR] [--output-dir DIR]
-                                                         write a template project (raw frames, or reduced curves)
+    halo init CONFIG.json [--frames-root DIR ...] [--holders DIR ...] [--curves-dir DIR] [--output-dir DIR]
+                                                         write a template project (raw frames, holder folders, or
+                                                         reduced curves)
     halo run CONFIG.json [--steps inventory reduce describe fit robustness figures tables]
     halo fit CONFIG.json [--no-robustness] [--no-figures]   fit -> robustness -> figures -> tables
     halo quick CURVE [--reference REF] [--contrast DRHO] [-o OUTDIR] [--iq4] [--families F ...]
@@ -17,7 +18,7 @@ Usage::
                      [--exclude RE] [--pairing RULE] [--explicit pairs.csv] [--key-regex RE] [reduction options]
     halo sasview CURVES_DIR [-o OUTDIR] [--all-rings] [--i-corr]   three-column SasView files from reduced .dat curves
 
-Exit codes: 0 success, 1 error, 2 finished with unpaired samples.
+Exit codes: 0 success, 1 error, 2 finished with unpaired samples (or, for a holders project, unclassified frames).
 
 ``samples.csv`` columns: ``sample`` and either ``mu_mm`` or ``composition`` + ``density_g_cm3``
 (composition in any syntax the chemistry parser accepts, e.g. ``50.6(SiO2)13.6(B2O3)...``).
@@ -53,7 +54,7 @@ def _run_config(path: str, steps) -> int:
     manifest = pl.run(cfg, steps, progress=_progress, log=_log)
     inv = manifest.data.get("steps", {}).get("inventory", {}).get("notes", {})
     print(f"manifest -> {manifest.path}")
-    return 2 if inv.get("n_unpaired") else 0
+    return 2 if (inv.get("n_unpaired") or inv.get("n_unclassified")) else 0
 
 
 def cmd_init(a: argparse.Namespace) -> int:
@@ -61,7 +62,7 @@ def cmd_init(a: argparse.Namespace) -> int:
     if os.path.exists(a.config) and not a.force:
         print(f"{a.config} exists (use --force to overwrite)")
         return 1
-    cfg = pl.ProjectConfig.template(a.frames_root, a.output_dir, curves_dir=a.curves_dir)
+    cfg = pl.ProjectConfig.template(a.frames_root, a.output_dir, curves_dir=a.curves_dir, holders_dirs=a.holders)
     cfg.save(a.config)
     print(f"template configuration -> {a.config}")
     return 0
@@ -248,6 +249,8 @@ def build_parser() -> argparse.ArgumentParser:
     ini.add_argument("config")
     ini.add_argument("--frames-root", nargs="*", default=None, help="raw-frame folders (reduction project)")
     ini.add_argument("--curves-dir", default=None, help="folder of reduced curves (fit-only project)")
+    ini.add_argument("--holders", nargs="+", default=None, metavar="DIR",
+                     help="holder folders: sample-changer runs with direct beam, blanks, dark, calibrant and samples")
     ini.add_argument("--output-dir", default="halo_output")
     ini.add_argument("--force", action="store_true")
     ini.set_defaults(func=cmd_init)

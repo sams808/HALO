@@ -3,7 +3,8 @@ halosaxs.core - the science engine of HALO (framework-agnostic, nothing Qt).
 
 Data and reduction: the Curve container with provenance, ASCII loaders (``load_tabular_curve`` for named-column
 tables with dQ / statistical sigma / flags, ``load_curve`` for generic two/three-column files), sector reduction of
-beamstopless 2D frames (frames, edf_sectors, sector_batch) and model-free descriptors.
+beamstopless 2D frames (frames, edf_sectors, sector_batch), reduction of raw holder runs to absolute merged curves
+(holder, holder_reduce, holder_merge) and model-free descriptors.
 
 Fitting (one engine): the model library (``models``), the single-model fit with per-point resolution smearing
 (``physical_fit``), the multi-curve physical workflow with a model-free reference gate, model families, selection
@@ -22,6 +23,8 @@ from halosaxs.core.fit_workflow import (CurveInput, CurveResult, WorkflowOptions
                                     parameters_table, robustness, run_workflow)
 from halosaxs.core.fit_workflow import summary_table as fit_summary_table
 from halosaxs.core.frames import FramePair, FrameRecord, PairingResult, inventory_table, pair_frames, scan_frames, write_inventory
+from halosaxs.core.holder import HolderOptions, scan_holders
+from halosaxs.core.holder_merge import HolderSeries, reduce_holders
 from halosaxs.core.loader import load_curve, load_tabular_curve
 from halosaxs.core.models import COMPONENTS
 from halosaxs.core.physical_fit import PhysFitResult, TermSpec, fit_physical, reference_ratio
@@ -42,6 +45,7 @@ __all__ = [
     "CurveInput", "CurveResult", "WorkflowOptions", "WorkflowResult", "comparison_table", "parameters_table",
     "robustness", "run_workflow", "fit_summary_table",
     "FramePair", "FrameRecord", "PairingResult", "inventory_table", "pair_frames", "scan_frames", "write_inventory",
+    "HolderOptions", "HolderSeries", "reduce_holders", "scan_holders",
     "load_curve", "load_tabular_curve",
     "COMPONENTS",
     "PhysFitResult", "TermSpec", "fit_physical", "reference_ratio",

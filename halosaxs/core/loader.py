@@ -244,9 +244,9 @@ def load_curve(path: str, file_role: str = "sample") -> Curve:
     return curve
 
 
-Q_NAMES = ("q", "q_a", "q_inva", "q_nm", "q_invnm", "q_1/a", "q(1/a)")
-I_NAMES = ("i", "i_cm", "intensity", "i_abs", "dsigma_domega", "corrected")
-SIGMA_NAMES = ("sigma", "sigma_total_cm", "sigma_cm", "di", "err", "error", "sigma_corrected", "idev")
+Q_NAMES = ("q", "q_a", "q_inva", "q_nm", "q_invnm", "q_1/a", "q(1/a)", "q(a-1)")
+I_NAMES = ("i", "i_cm", "intensity", "i_abs", "dsigma_domega", "corrected", "i(q)")
+SIGMA_NAMES = ("sigma", "sigma_total_cm", "sigma_cm", "di", "err", "error", "sigma_corrected", "idev", "sig(q)")
 DQ_NAMES = ("dq", "dq_a", "dq_inva", "sigma_q", "qdev")
 Q_PER_NM = ("q_nm", "q_invnm")                     # q in 1/nm: converted to 1/Å on load
 DQ_PER_A = ("dq_a", "dq_inva")                     # resolution columns that state 1/Å (never converted)

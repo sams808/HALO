@@ -3,10 +3,14 @@
     inventory -> reduce -> describe -> fit -> robustness -> figures -> tables
 
 Each step reads the previous step's files from the output folder, so any step can be rerun alone
-(``run(config, steps=["tables"])``). Two ways in:
+(``run(config, steps=["tables"])``). Three ways in:
 
 * raw 2D frames of a beamstopless instrument: ``frames_roots`` + pairing rules; ``inventory`` and ``reduce`` write the
   reduced curves (sector reduction, loading classes, per-mm normalisation);
+* raw 2D frames of sample-changer runs ("holders": direct beam, blanks, dark, distance calibrant and samples in
+  several instrument configurations): a ``holders`` block; ``inventory`` classifies every frame from its header and
+  ``reduce`` writes absolute merged curves with their uncertainties and resolution (halosaxs.core.holder,
+  holder_reduce, holder_merge), which the later steps read with no further configuration;
 * curves reduced elsewhere: a ``curves`` block (``{"dir": ..., "pattern": "*.dat", "name_regex": "^(.*)_merged$"}``,
   named-column tables with q, I, sigma and optionally dQ, statistical sigma and smearing flags); start at ``describe``
   or ``fit``.
@@ -22,6 +26,9 @@ Layout of the output folder::
     inventory.csv, pairs.csv, unpaired.csv                (inventory)
     curves/<sample><suffix>.dat, reduction_summary.csv    (reduce)
     curves_sasview/<sample>__sasview.dat                  (reduce: three-column files for SasView / external fit engines)
+    inventory.csv, unclassified.csv                       (inventory, holders project)
+    reduced/merged/<sample>_merged.dat, reduced/per_config/, reduced/frames/<holder>/, reduced/*.csv
+                                                          (reduce, holders project)
     descriptors.csv                                       (describe)
     fits.json, fits_summary.csv, fits/<curve>_fit.csv     (fit; robustness updates them and adds fits_robustness.csv)
     figures/<name>.pdf|svg|png                            (figures)
@@ -50,6 +57,7 @@ FIT_KEYS = ("options", "references", "contrast", "tags", "robustness_variants")
 
 CURVES_KEYS = ("dir", "pattern", "files", "name_regex", "exclude_regex", "q_col", "i_col", "sigma_col", "dq_col",
                "q_unit")
+HOLDERS_KEYS = ("dirs", "names", "options", "role_overrides", "samples_table", "write_frames")
 
 
 # ------------------------------------------------------------------------------------ config
@@ -65,6 +73,7 @@ class ProjectConfig:
     pairing: Dict[str, object] = field(default_factory=lambda: {"rule": "same_folder", "explicit": None,
                                                                 "fallback_to_session": True, "default_capillary_mm": 1.0})
     curves: Optional[Dict[str, object]] = None
+    holders: Optional[Dict[str, object]] = None     # raw-holder project: HOLDERS_KEYS (dirs, options, role_overrides ...)
     samples_table: Optional[str] = None
     sample_key_regex: Optional[str] = None
     energy_ev: Optional[float] = None
@@ -81,6 +90,8 @@ class ProjectConfig:
     def to_dict(self) -> Dict[str, object]:
         d = asdict(self)
         d.pop("base_dir", None)
+        if d.get("holders") is None:            # projects without a holders block keep the dictionary they always had
+            d.pop("holders", None)
         return d
 
     @classmethod
@@ -94,6 +105,14 @@ class ProjectConfig:
         pairing = {"rule": "same_folder", "explicit": None, "fallback_to_session": True, "default_capillary_mm": 1.0}
         pairing.update(cfg.pairing or {})
         cfg.pairing = pairing
+        if cfg.holders is not None:
+            bad_h = [k for k in cfg.holders if k not in HOLDERS_KEYS and not str(k).startswith("_")]
+            if bad_h:
+                raise KeyError(f"unknown 'holders' keys {bad_h}; known: {list(HOLDERS_KEYS)}")
+            if not cfg.holders.get("dirs"):
+                raise KeyError("the 'holders' block needs 'dirs' (a list of holder folders)")
+            if cfg.curves or cfg.frames_roots:
+                raise KeyError("a project has ONE source of curves: 'holders', 'curves' or 'frames_roots'")
         bad_fit = [k for k in (cfg.fit or {}) if k not in FIT_KEYS]
         if bad_fit:
             raise KeyError(f"unknown 'fit' keys {bad_fit}; known: {list(FIT_KEYS)} (workflow options go under fit.options)")
@@ -111,13 +130,21 @@ class ProjectConfig:
 
     @classmethod
     def template(cls, frames_roots: Optional[Sequence[str]] = None, output_dir: str = "halo_output",
-                 curves_dir: Optional[str] = None) -> "ProjectConfig":
-        """A template to edit: from raw frames (``frames_roots``) or from reduced curves (``curves_dir``)."""
+                 curves_dir: Optional[str] = None, holders_dirs: Optional[Sequence[str]] = None) -> "ProjectConfig":
+        """A template to edit: from raw frames (``frames_roots``), from holder folders (``holders_dirs``) or from
+        reduced curves (``curves_dir``)."""
         curves = None
         if curves_dir is not None:
             curves = {"dir": curves_dir, "pattern": "*.dat", "name_regex": None}
-        return cls(frames_roots=[] if curves_dir is not None else list(frames_roots or ["path/to/session_1", "path/to/session_2"]),
-                   curves=curves, output_dir=output_dir, samples_table="samples.csv", series_table="series.csv",
+        holders = None
+        if holders_dirs is not None and curves_dir is None:
+            from .holder import HolderOptions
+
+            holders = {"dirs": list(holders_dirs), "names": None, "options": HolderOptions().to_dict(), "role_overrides": {},
+                       "write_frames": True}
+        no_roots = curves_dir is not None or holders is not None
+        return cls(frames_roots=[] if no_roots else list(frames_roots or ["path/to/session_1", "path/to/session_2"]),
+                   curves=curves, holders=holders, output_dir=output_dir, samples_table="samples.csv", series_table="series.csv",
                    fit={"options": {"floor": 0.03, "dbic_min": 10.0},
                         "references": {"pattern": "^(?P<family>.*)_with_minority$", "replace": r"\g<family>_reference"},
                         "contrast": None, "tags": {}, "robustness_variants": ["stat", "qmax", "noedge", "nosmear", "offset"]},
@@ -147,6 +174,9 @@ TEMPLATE_COMMENT = [
     "HALO project. Paths are relative to this file. Steps: inventory, reduce, describe, fit, robustness, figures, tables.",
     "From raw 2D frames: frames_roots + pairing. From curves reduced elsewhere: curves = {'dir', 'pattern' (glob), 'name_regex' "
     "(group 1 = curve name), optional q_col / i_col / sigma_col / dq_col}; then run from 'describe' or 'fit'.",
+    "From holder folders (sample-changer runs with direct beam, blanks, dark, calibrant, samples): holders = {'dirs': [...], "
+    "'names', 'options' (every constant of the reduction), 'role_overrides': {'<holder>/<file>': {'role', 'sample', 'spot', "
+    "'configuration'}}, 'samples_table', 'write_frames'}; steps inventory and reduce, then describe / fit as usual.",
     "samples_table: csv with 'sample' and either 'mu_mm' or 'composition' (e.g. 50.6(SiO2)13.6(B2O3)...) + 'density_g_cm3'.",
     "fit.options: WorkflowOptions overrides (floor, grain_p_bounds, oz_xi_bounds, gate_window, norm_qmax, gate_span, gate_null_max, "
     "families, second_population, dbic_min, visibility_fraction, visibility_qmax, report_q, robust_qmax, offset_variant ...).",
@@ -325,8 +355,105 @@ def _curve_set(cfg: ProjectConfig, log: Log = print) -> Tuple[Dict[str, object],
             raise FileNotFoundError(f"no curve file found (pattern {pattern!r}, name_regex {name_re!r}, "
                                     f"dir {spec.get('dir')!r}, {len(spec.get('files') or [])} listed files)")
         return curves, paths
+    if cfg.holders:
+        return _holder_curves(cfg, log)
     reduced = _load_reduced(cfg)
     return {n: r.usable_curve() for n, r in reduced.items()}, [r.dat_path for r in reduced.values()]
+
+
+# ------------------------------------------------------------------------------------ raw-holder projects
+def _holder_dir(cfg: ProjectConfig) -> str:
+    return os.path.join(cfg.out, "reduced")
+
+
+def _holder_spec(cfg: ProjectConfig):
+    """``(dirs, names, options, overrides, samples table path)`` of the ``holders`` block."""
+    from .holder import HolderOptions
+
+    spec = dict(cfg.holders or {})
+    dirs = [cfg.resolve(d) for d in spec.get("dirs") or []]
+    overrides = spec.get("role_overrides") or {}
+    if isinstance(overrides, str):               # a csv: frame ("<holder>/<file>"), then role / sample / spot / configuration
+        df = pd.read_csv(cfg.resolve(overrides), encoding="utf-8-sig", dtype=str)
+        if "frame" not in df.columns:
+            raise KeyError(f"{overrides}: a role-overrides table needs a 'frame' column (<holder>/<file>)")
+        overrides = {str(r["frame"]): {k: r[k] for k in df.columns if k != "frame" and pd.notna(r[k])} for _, r in df.iterrows()}
+    table = cfg.resolve(spec.get("samples_table") or cfg.samples_table)
+    return dirs, spec.get("names"), HolderOptions.from_dict(spec.get("options")), overrides, table
+
+
+def _holder_curves(cfg: ProjectConfig, log: Log = print) -> Tuple[Dict[str, object], List[str]]:
+    """The merged curves written by the reduce step of a holders project."""
+    from .holder_merge import MERGED_SUFFIX
+    from .loader import load_tabular_curve
+
+    folder = os.path.join(_holder_dir(cfg), "merged")
+    if not os.path.isdir(folder):
+        raise FileNotFoundError(f"{folder} does not exist: run the 'reduce' step first")
+    curves, paths = {}, []
+    for fn in sorted(os.listdir(folder)):
+        stem, ext = os.path.splitext(fn)
+        if ext != ".dat" or not stem.endswith(MERGED_SUFFIX):
+            continue
+        path = os.path.join(folder, fn)
+        c = load_tabular_curve(path)
+        c.name = stem[:-len(MERGED_SUFFIX)]
+        if c.metadata.get("n_dropped"):
+            log(f"  {c.name}: {c.metadata['n_dropped']} row(s) dropped (non-finite or q <= 0)")
+        curves[c.name] = c
+        paths.append(path)
+    if not curves:
+        raise FileNotFoundError(f"no merged curve in {folder}: run the 'reduce' step first")
+    return curves, paths
+
+
+def _holder_inventory(cfg: ProjectConfig, log: Log = print):
+    from .holder import scan_holders
+
+    dirs, names, opts, overrides, _table = _holder_spec(cfg)
+    return scan_holders(dirs, opts, names=names, overrides=overrides, log=log), opts
+
+
+def _step_inventory_holders(cfg: ProjectConfig, progress: Progress = None, log: Log = print) -> Dict[str, object]:
+    from .holder import unclassified
+
+    out = cfg.out
+    os.makedirs(out, exist_ok=True)
+    inv, opts = _holder_inventory(cfg, log)
+    inv_path, unc_path = os.path.join(out, "inventory.csv"), os.path.join(out, "unclassified.csv")
+    inv.to_csv(inv_path, index=False, encoding="utf-8-sig")
+    unc = unclassified(inv)
+    unc.to_csv(unc_path, index=False, encoding="utf-8-sig")
+    log(f"  {len(inv)} frames in {inv['holder'].nunique()} holder(s), {len(unc)} unclassified -> {inv_path}  shape {inv.shape}")
+    return {"outputs": [inv_path, unc_path], "inputs": list(inv["path"]), "options": opts.to_dict(),
+            "notes": {"n_frames": int(len(inv)), "n_unclassified": int(len(unc)),
+                      "roles": {str(k): int(v) for k, v in inv["role"].value_counts().items()}}}
+
+
+def _step_reduce_holders(cfg: ProjectConfig, progress: Progress = None, log: Log = print) -> Dict[str, object]:
+    from .holder_merge import reduce_inventory, samples_lookup, write_outputs
+
+    inv, opts = _holder_inventory(cfg, log=lambda _m: None)
+    _dirs, _names, _opts, _ov, table = _holder_spec(cfg)
+    mu_for, nominal = samples_lookup(table, opts, cfg.sample_key_regex, cfg.energy_ev, log)
+    if mu_for is None:
+        log("  !! no samples table: no attenuation coefficient, every sample frame will be left out")
+    series = reduce_inventory(inv, opts, mu_for, nominal, log, progress, log_frames=False)
+    paths = write_outputs(series, _holder_dir(cfg), frames=bool((cfg.holders or {}).get("write_frames", True)))
+    for _, r in series.samples_qc.iterrows():
+        log(f"  {r['sample']:20s} {r['holder']:8s} T={r['T_mean']:.3g} t_eff={r['t_eff_mm_mean']:.4g} mm  "
+            f"q=[{r['q_min_merged_inv_A']:.4g}, {r['q_max_merged_inv_A']:.4g}] n={r['n_points_merged']}"
+            + (f"  [{r['flags']}]" if r["flags"] else ""))
+    reasons = series.exclusions.groupby(["stage", "reason"]).size() if len(series.exclusions) else {}
+    for (stage, reason), n in (reasons.items() if len(series.exclusions) else []):
+        log(f"  left out or noted ({stage}): {n} x {reason}")
+    log(f"  {len(paths['merged'])} merged curve(s) -> {os.path.join(_holder_dir(cfg), 'merged')}")
+    outputs = paths["merged"] + paths["per_config"] + paths["tables"] + paths["frames"]
+    return {"outputs": outputs, "inputs": list(inv["path"]) + ([table] if table else []), "options": opts.to_dict(),
+            "notes": {"n_curves": len(paths["merged"]), "n_frames_reduced": int(len(series.frames_qc)),
+                      "n_frames_rejected": int((~series.frames_qc["accept"]).sum()), "n_exclusions": int(len(series.exclusions)),
+                      "distances_m": {h: r.distance_m for h, r in series.holders.items()},
+                      "dark_rate_cps_px": {h: r.dark_rate_cps_px for h, r in series.holders.items()}}}
 
 
 def _series_table(cfg: ProjectConfig, required: bool = True):
@@ -488,6 +615,8 @@ def fit_inputs(cfg: ProjectConfig, log: Log = print):
 
 # ------------------------------------------------------------------------------------ steps
 def step_inventory(cfg: ProjectConfig, progress: Progress = None, log: Log = print) -> Dict[str, object]:
+    if cfg.holders:
+        return _step_inventory_holders(cfg, progress, log)
     from .frames import pair_frames, scan_frames, write_inventory
 
     out = cfg.out
@@ -525,6 +654,8 @@ def step_inventory(cfg: ProjectConfig, progress: Progress = None, log: Log = pri
 
 
 def step_reduce(cfg: ProjectConfig, progress: Progress = None, log: Log = print) -> Dict[str, object]:
+    if cfg.holders:
+        return _step_reduce_holders(cfg, progress, log)
     from .sector_batch import SASVIEW_SUFFIX, ReductionOptions, reduce_pairs, summary_table
 
     pairs = _read_pairs(cfg)

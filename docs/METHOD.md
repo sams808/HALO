@@ -20,6 +20,7 @@ are supplied by the user.
 - [7. Python API](#7-python-api)
 - [8. Limits and good practice](#8-limits-and-good-practice)
 - [9. References](#9-references)
+- [10. From detector frames to absolute curves](#10-from-detector-frames-to-absolute-curves) — raw holder runs: roles, corrections, merge, options
 
 ## 1. Input data
 
@@ -28,9 +29,9 @@ loader (`halosaxs.core.loader.load_tabular_curve`) picks the columns by name, ca
 
 | Quantity | Column names recognised | Needed | Notes |
 |---|---|---|---|
-| q | `q`, `q_A`, `q_invA`, `q_1/A`, `q(1/A)`; `q_nm`, `q_invnm` | yes | 1/Å. Columns in 1/nm are divided by 10 on load, and so is an unlabelled dQ column (recorded in `metadata["q_unit_converted"]`). |
-| I | `I`, `I_cm`, `intensity`, `I_abs`, `dsigma_domega`, `corrected` | yes | Absolute units (1/cm) are needed for volume fractions. Sizes do not depend on the scale. |
-| σ | `sigma`, `sigma_total_cm`, `sigma_cm`, `dI`, `err`, `error`, `sigma_corrected`, `Idev` | recommended | Total uncertainty. 3 % of I when absent. |
+| q | `q`, `q_A`, `q_invA`, `q_1/A`, `q(1/A)`, `q(A-1)`; `q_nm`, `q_invnm` | yes | 1/Å. Columns in 1/nm are divided by 10 on load, and so is an unlabelled dQ column (recorded in `metadata["q_unit_converted"]`). |
+| I | `I`, `I_cm`, `intensity`, `I_abs`, `dsigma_domega`, `corrected`, `I(q)` | yes | Absolute units (1/cm) are needed for volume fractions. Sizes do not depend on the scale. |
+| σ | `sigma`, `sigma_total_cm`, `sigma_cm`, `dI`, `err`, `error`, `sigma_corrected`, `Idev`, `Sig(q)` | recommended | Total uncertainty. 3 % of I when absent. |
 | statistical σ | `sigma_stat…`, `dI_stat…` | optional | Counting statistics only; used by the `stat` robustness variant. |
 | dQ | `dQ`, `dQ_A`, `dQ_invA`, `sigma_q`, `Qdev` | optional | Gaussian σ of the q resolution (1/Å). Turns on resolution smearing. |
 | smeared flags | `smeared…`, `…smear…flag…` | optional | 1 where a Gaussian dQ under-represents the beam. Those points are left out of the `nosmear` variant. |
@@ -305,6 +306,7 @@ Unknown keys and unknown families are rejected with an error, never ignored.
 | `name` | Project name |
 | `curves` | Reduced curves: `dir` + `pattern` (glob, default `*.dat`) and/or `files` (a list of paths), `name_regex` (group 1 = curve name), `exclude_regex`, optional `q_col` / `i_col` / `sigma_col` / `dq_col`, `q_unit` (`"1/A"` or `"1/nm"`). Unknown keys are an error, and so are two curves with the same name. Without this block the curves come from the reduce step. |
 | `frames_roots`, `empty_pattern`, `calibrant_pattern`, `exclude_pattern`, `name_from`, `pairing`, `default_wavelength_A`, `reduction` | Raw-frame projects: inventory, pairing and reduction |
+| `holders` | Raw-holder projects (§10): `dirs` (holder folders), `names`, `options`, `role_overrides`, `samples_table`, `write_frames`. The merged absolute curves written by the reduce step are the curves of the project. |
 | `samples_table`, `sample_key_regex`, `energy_ev` | csv with `sample` plus `mu_mm`, or `composition` + `density_g_cm3`, plus any columns the blocks below refer to |
 | `output_dir` | Where everything is written |
 | `fit.options` | `WorkflowOptions` overrides (§5) |
@@ -370,6 +372,7 @@ The modules, from the bottom up:
 - Beaucage, G. (1996). *J. Appl. Cryst.* 29, 134–146 (polydispersity and the Porod prefactor).
 - Debye, P., Anderson, H. R. & Brumberger, H. (1957). *J. Appl. Phys.* 28, 679–683.
 - Golub, G. H. & Welsch, J. H. (1969). *Math. Comp.* 23, 221–230 (Gauss quadrature rules).
+- Hölzer, G., Fritsch, M., Deutsch, M., Härtwig, J. & Förster, E. (1997). *Phys. Rev. A* 56, 4554–4568 (Kα₁, Kα₂ wavelengths).
 - Kass, R. E. & Raftery, A. E. (1995). *J. Am. Stat. Assoc.* 90, 773–795 (Bayes factors; the BIC scale).
 - Kinning, D. J. & Thomas, E. L. (1984). *Macromolecules* 17, 1712–1718 (Percus–Yevick S(q) in SAXS).
 - Kotlarchyk, M. & Chen, S.-H. (1983). *J. Chem. Phys.* 79, 2461–2469 (Schulz-polydisperse spheres).
@@ -377,3 +380,228 @@ The modules, from the bottom up:
 - Porod, G. (1951). *Kolloid-Z.* 124, 83–114.
 - Schwarz, G. (1978). *Ann. Stat.* 6, 461–464 (BIC).
 - Teubner, M. & Strey, R. (1987). *J. Chem. Phys.* 87, 3195–3200.
+
+## 10. From detector frames to absolute curves
+
+A second way into a project: the raw 2D frames of a sample-changer run on a beamstopless instrument, reduced to one
+absolute curve per sample with its uncertainties and its resolution (`halosaxs.core.holder`, `holder_reduce`,
+`holder_merge`). The fit steps then read those curves with no further configuration. The recipe was checked against
+the stored curves of a real holder series: the merged and per-configuration files are reproduced to the last
+printed digit (§10.7).
+
+### 10.1 Inputs
+
+A *holder* is one folder of EDF frames recorded in one run. For each instrument *configuration* (a sample-detector
+distance with its slit set) it holds:
+
+| Role | What it is | Used for |
+|---|---|---|
+| `direct_beam` | the beam with nothing in it | beam width, hence the resolution |
+| `blank` | the empty cell, repeated in time (start, middle, end) | background and transmission reference, interpolated in time |
+| `calibrant` | a powder with known rings (silver behenate) | sample-detector distance |
+| `standard` | a secondary intensity standard | reduced like a sample, reported, never used to rescale |
+| `sample` | one frame per sample and *spot* (position in the cell) | the curves |
+| `dark` | one frame with the beam blocked (any configuration) | dark rate of the detector |
+
+plus a samples table (csv) with `sample` and `mu_mm` (linear attenuation coefficient, 1/mm) or `composition` +
+`density_g_cm3` (μ is then computed at the frame energy by `halosaxs.core.chemistry`), and optionally
+`nominal_thickness_mm` (the cell thickness; gives a packing fraction `t_eff / nominal`, nothing else).
+
+Raw folders are only read. Every loader line states the resolved path and the array shape.
+
+### 10.2 Roles, spots and configurations from the header
+
+`scan_holders` reads each header and writes one inventory row per frame. The *label* is the header comment after
+`" - "` when the separator is there (`Name - Label`), else the whole comment. Role tests run in a fixed order on the
+label (regular expressions, all options): direct beam `^Direct_Beam`, blank `^EMPTY`, standard `^GC`, calibrant
+`^AgBeh`, dark `^Dark`, then the sample pattern `^(sample)_(spot)_(configuration)_`, where the spot is one letter
+and the configuration one of the defined names. The **configuration is taken from the header distance** (nearest
+defined configuration within `distance_tolerance_m`; the slit openings too when a configuration states its
+`collimation_mm`); when the label names another one, the header wins and the row says so. Pixel size and wavelength
+come from the header and are checked against `pixel_size_m` and `wavelength_A`; a mismatch is noted on the row.
+
+Nothing is guessed. A frame whose label matches no pattern, whose distance matches no configuration (or several), or
+a sample without a name or a spot, gets the role `unclassified` with the reason in `note`; it is listed in
+`unclassified.csv` and left out. Correct it in the project file:
+
+```json
+"role_overrides": {"H1/frame_00012.edf": {"role": "sample", "sample": "A1", "spot": "a"},
+                   "H1/frame_00040.edf": {"role": "excluded"}}
+```
+
+(fields `role`, `sample`, `spot`, `configuration`; an override that matches no frame is an error). From Python the
+inventory is a DataFrame that can be edited and passed to `reduce_inventory`, which validates it again.
+
+### 10.3 Per frame: the corrections in order
+
+Symbols: `c` counts in a pixel, `t` exposure (s), `D` distance, `p` pixel size, `2θ = atan(r p / D)`, `n` pixels
+in a ring.
+
+1. **Mask.** Pixels with `c < 0` (gaps, flags) or `c ≥ invalid_at_or_above`; isolated hot pixels, `c > 4 m + 5 √m + 10`
+   with `m` the median of the 5 × 5 neighbourhood, farther than `hot_min_radius_px` from the header centre. The
+   three counts are kept per frame (`frame_metrics.csv`).
+2. **Beam centroid.** Among the valid pixels within `centroid_seed_radius_px` of the header centre, those at or
+   above the 99th percentile, weighted by their counts. If the seed is off the detector, or the brightest pixel is
+   below `centroid_min_rate_cps`, the header centre is kept.
+3. **Flux.** `beam_rate = Σc / t` over the valid pixels with `r < beam_disc_radius_px` about the centroid: the photons
+   that crossed the object unscattered. `full_rate = Σc / t` over all valid pixels: the photons that were not
+   absorbed (transmitted and scattered).
+4. **Rings.** One-pixel rings (`round(r)`) about the centroid over the *diagonal sectors*: pixels farther than
+   `axis_exclusion_deg` from both detector axes and outside the rectangle `bar_rect_px` about the beam, which removes
+   the slit streaks. Each pixel is divided by `g = cos³(2θ) (1 + cos²(2θ)) / 2`: the solid angle of a flat-detector
+   pixel relative to the one on the axis, times the polarisation factor of an unpolarised beam. `g` is computed
+   with the **header** distance. TODO: need reference.
+5. **Dark rate.** The dark frame is cut in blocks of `dark_block_px`; the dark rate `d` (counts/s/pixel) is the
+   median of the block rates. The excess of the brightest block is reported as a leak of the blocked beam.
+6. **Distance.** For each calibrant frame and order k = 1…8 the expected ring radius is
+   `D_header tan(2 asin(k q₀ λ / 4π)) / p`, `q₀ = calibrant_q_inv_A` (first order of silver behenate, 0.10763 Å⁻¹.
+   TODO: need reference). A Gaussian on a sloping line is fitted to the all-azimuth profile within
+   ± max(10 px, 6 % of the radius), weighted by the Poisson σ. A ring is kept when its amplitude is positive, its
+   centre inside the window and amplitude / median σ > 5. `D` of the configuration is the mean of
+   `r_fit p / tan 2θ_k` weighted by `1 / max(σ_r / r, 10⁻⁵)²`. Without any ring the nominal distance is used and said.
+7. **Ring intensity and its σ**, with the calibrated `D` for q = (4π/λ) sin(θ):
+   `I = Σ(c/g) / n / t − d / g`,  `σ = √(Σc + n d t) / n / t`
+   (one detected photon is one unit of pixel value, so Σc is the Poisson variance).
+8. **Blank.** For a frame at time τ between the blanks at τ₀ ≤ τ ≤ τ₁ of the same configuration, w = (τ − τ₀)/(τ₁ − τ₀):
+   `J_E = (1 − w) I_E0/Φ_E0 + w I_E1/Φ_E1`, with Φ the beam rate of each blank; outside the blanks the nearest one
+   is used. The beam and full rates of the blank are interpolated the same way.
+9. **Transmission and thickness.** `T = full_rate / full_rate_blank(τ)`,  `t_eff = −ln T / μ`. The beam-disc ratio
+   `T_beam` is also reported; it is lower than T by the sample's own scattering.
+10. **Absolute intensity.** `dΣ/dΩ = (I/Φ − J_E) / (ΔΩ t_eff)`, `ΔΩ = (p / D)²`, in 1/cm with `t_eff` in cm; σ is the
+    quadrature sum of the two terms. Φ is the frame's own beam rate, so no monitor, no standard and no scale factor
+    enter. Standards and calibrants stop at `t dΣ/dΩ = (I/Φ − J_E) / ΔΩ` in 1/sr. TODO: need reference.
+11. **Usable rings.** `ratio = I / (T_beam I_E)` compares the sample with the attenuated blank. On a running pool of
+    5 rings a ring passes when the mean ratio ≥ 1.25 (≥ 5 at r ≤ 30 px) and the mean I ≥ 3 pooled σ. Runs of at least
+    8 passing rings (gaps ≤ 3) are candidates; the first is kept, a later one when it starts within 10 rings of the
+    previous kept run, or when it is ≥ 15 rings long with a median ratio ≥ 1.5. Rings below the configuration's
+    `tail_px` (tail of the direct beam for its slit set) or beyond `r_max_px` are removed. These thresholds are
+    empirical settings, not derived quantities. A stricter single-run version (longest run only, rings with more
+    than `min_ring_pixels` pixels) is kept as `n_usable` for the acceptance test below.
+
+### 10.4 Per sample: spots, configurations, uncertainties, resolution
+
+1. **Acceptance.** A sample frame is rejected when `T < t_min` (the beam did not cross the sample) or when it has
+   fewer than `min_usable_rings` usable rings (single-run count). A second spot closer than
+   `spot_repeat_distance_mm` to the first one is a repeat of it, not a second spot.
+2. **Rebinning.** Each accepted frame on a logarithmic grid (`bins_per_decade` from `q_grid_min_inv_A` to
+   `q_grid_max_inv_A`, bin centre = geometric mean of the edges), usable rings only, inverse-variance mean in a bin:
+   `y = Σ(I/σ²)/Σ(1/σ²)`, `e = 1/√Σ(1/σ²)`. Bins outside the configuration's `usable_q_inv_A` are dropped (counted).
+3. **Spots.** Frames of one spot (repeats): inverse-variance mean. Spots: plain mean, `e = √Σe² / n`. With exactly
+   two spots the relative **spot spread** is `|y_a − y_b| / mean`: it measures how much the loading varies, which
+   counting statistics do not. With more than two spots the mean is used and no spread is defined.
+4. **Series median spread.** Per configuration and bin, the median of the spreads of all two-spot samples of the
+   run; bins without one take the median over q. A one-spot sample carries this median. A configuration listed in
+   `spread_from` (one spot by design) takes one q-independent value instead: the median spread of the same sample
+   in another configuration over a q band, or the series median there.
+5. **Resolution.** Gaussian σ of q from the direct beam of the holder and configuration:
+   `σ_r = √((FWHM / 2.3548)² + 1/12)` px, FWHM = geometric mean of the widths of the beam projections on x and z;
+   `σ_q² = [(4π/λ) cos θ · σ_r p cos²(2θ) / (2D)]² + (q σ_λ/λ)²`, with `σ_λ/λ = √(2/9) (λ₂ − λ₁) / ((2λ₁ + λ₂)/3)` for
+   the Kα₁/Kα₂ doublet in the ratio 2 : 1 (Hölzer et al., 1997). The real beam has wider tails than a Gaussian.
+6. **Merge, without any scale factor.** Configurations from the longest to the shortest distance. Each enters only
+   inside its `merge_q_inv_A`, with the weight `w = f / var`, `var = e² + (spread · y / 2)²`. `f` is the hand-over
+   factor: for a rule `{low, high, [a, b]}`, `f = clip(ln(q/a)/ln(b/a), 0, 1)` for the high-q configuration and
+   `1 − f` for the low-q one, 1 otherwise. Then
+   `I = Σ w y / Σ w`,  `σ_stat = √Σ(w² e²) / Σ w`,  `dQ = Σ w σ_q / Σ w`,
+   `σ_total = √( Σ(w² var) / (Σ w)² + s² )`, where `s` is half the difference between two configurations that both
+   contribute to a bin (running median over `overlap_smooth_bins` bins, largest pair). An overlap is reported,
+   never used to rescale.
+7. **Smeared flag.** `smeared_gt5pct = 1` for merged points below `smeared_below_q_inv_A`: there the beam size
+   inflates a steep power law, so those points should be fitted with resolution smearing only (the `nosmear`
+   robustness variant leaves them out).
+
+### 10.5 Options (`holders.options`)
+
+Every constant is an option; the defaults are the values the recipe was validated with on one laboratory instrument
+(Cu Kα, 75 µm pixels, three configurations at 1.8, 0.9 and 0.37 m). On another instrument at least
+`configurations`, `handover`, `spread_from`, `smeared_below_q_inv_A` and the mask sizes must be set. Unknown keys
+are an error.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `configurations` | ESAXS 1.8 m, tail 13 px, usable 0.0022–0.04, merge 0.0022–0.035; SAXSstd 0.9 m, tail 19 px, usable 0.0065–0.26, merge 0.02–0.2; MAXS 0.37 m, tail 13 px, usable 0.011–0.75, merge 0.05–0.75 | list of `{name, distance_m, tail_px, usable_q_inv_A, merge_q_inv_A, collimation_mm}` |
+| `distance_tolerance_m`, `collimation_tolerance_mm` | 0.05, 0.02 | matching of the header to a configuration |
+| `comment_key`, `comment_separator`, `distance_key`, `exposure_key`, `date_key`, `wavelength_key`, `pixel_keys`, `centre_keys`, `position_keys` | `Comment`, `" - "`, `SampleDistance`, `ExposureTime`, `Date`, `WaveLength`, `PSize_1/2`, `Center_1/2`, `x`/`z` | header fields |
+| `pixel_size_m`, `wavelength_A`, `header_rel_tolerance` | 75e-6, null, 1e-4 | expected values the header is checked against (also used when the header has none) |
+| `direct_beam_regex`, `blank_regex`, `standard_regex`, `calibrant_regex`, `dark_regex` | `^Direct_Beam`, `^EMPTY`, `^GC`, `^AgBeh`, `^Dark` | role patterns on the label |
+| `sample_regex`, `configuration_label_regex`, `frame_pattern` | `^(?P<sample>.+)_(?P<spot>[A-Za-z])_(?P<configuration>{configurations})_`, `_({configurations})_`, `(?i)\.edf$` | `{configurations}` stands for the defined names |
+| `invalid_at_or_above` | 1e12 | mask of saturated values |
+| `hot_filter_px`, `hot_factor`, `hot_sqrt_factor`, `hot_offset`, `hot_min_radius_px` | 5, 4, 5, 10, 20 | hot-pixel test |
+| `centroid_seed_radius_px`, `centroid_percentile`, `centroid_min_pixels`, `centroid_min_rate_cps` | 25, 99, 50, 50 | beam centroid |
+| `beam_disc_radius_px` | 16 | direct-beam disc (r < value) |
+| `beam_box_half_px` | 60 | box of the beam projections (FWHM) |
+| `axis_exclusion_deg`, `bar_rect_px` | 20, [40, 14] | diagonal sectors |
+| `n_rings` | 1000 | rings kept per profile |
+| `dark_block_px`, `dark_rate_cps_px` | 128, null | dark estimate; a known rate replaces the dark frame |
+| `calibrant_q_inv_A`, `calibrant_max_order` | 0.10763, 8 | calibrant rings |
+| `calibrant_half_window_px`, `calibrant_half_window_rel`, `calibrant_min_ring_pixels`, `calibrant_min_points`, `calibrant_min_snr`, `calibrant_seed_width_px`, `calibrant_min_rel_err`, `calibrant_maxfev` | 10, 0.06, 30, 10, 5, 2.5, 1e-5, 20000 | ring fit and weighted mean |
+| `min_ratio`, `min_ratio_footprint`, `footprint_r_px`, `n_sigma`, `pool_rings` | 1.25, 5, 30, 3, 5 | usable-ring test |
+| `min_run_rings`, `max_gap_rings`, `run_join_gap_rings`, `isolated_run_min_rings`, `isolated_run_min_ratio` | 8, 3, 10, 15, 1.5 | runs of usable rings |
+| `r_max_px`, `min_ring_pixels` | 850, 20 | outer limit; single-run count only |
+| `t_min`, `min_usable_rings`, `spot_repeat_distance_mm` | 0.03, 20, 0.5 | frame acceptance and spot roles |
+| `q_grid_min_inv_A`, `q_grid_max_inv_A`, `bins_per_decade` | 0.002, 1.0, 30 | rebinning grid |
+| `handover` | `[{"low": "ESAXS", "high": "SAXSstd", "q_inv_A": [0.02, 0.035]}]` | hand-over ramps of the merge |
+| `spread_from` | `{"MAXS": {"configuration": "SAXSstd", "q_inv_A": [0.05, 0.15]}}` | configurations that borrow their spot spread |
+| `overlap_smooth_bins` | 5 | running median of the overlap term |
+| `smeared_below_q_inv_A` | 0.006 | smeared flag |
+| `k_alpha1_A`, `k_alpha2_A`, `wavelength_spread_rel`, `fwhm_to_sigma` | 1.5405929, 1.5444274, null, 2.3548 | resolution |
+| `summary_configuration` | `SAXSstd` | configuration whose T and t_eff are quoted per sample |
+| `overlap_checks` | ESAXS/SAXSstd 0.008–0.015; ESAXS/SAXSstd 0.02–0.03 (flag beyond 15 %); MAXS/SAXSstd 0.05–0.15 (flag beyond 10 %) | ratios between configurations in the quality table |
+| `flag_t_below`, `flag_packing_above` | 0.1, 0.74 | flags of the quality table |
+| `nominal_thickness_column` | `nominal_thickness_mm` | samples-table column of the cell thickness |
+
+### 10.6 Running it, and the outputs
+
+```
+halo init project.json --holders run_1 run_2 run_3     # template with a holders block and every option
+#   edit project.json: samples_table, holders.options, holders.role_overrides
+halo inventory --config project.json                   # inventory.csv, unclassified.csv (exit code 2 if any)
+halo reduce --config project.json                      # inventory + reduce
+halo run project.json                                  # ... then describe, fit, robustness, figures, tables
+```
+
+Project keys: `holders = {"dirs": [...], "names": [...] or null, "options": {...}, "role_overrides": {...} or a csv
+with a "frame" column, "samples_table": path or null (the project's samples_table), "write_frames": true}`. A project
+has one source of curves: `holders`, `frames_roots` or `curves`.
+
+| File under `output_dir` | Content |
+|---|---|
+| `inventory.csv`, `unclassified.csv` | one row per frame: header values, role, sample, spot, configuration, notes |
+| `reduced/merged/<sample>_merged.dat` | `q_A  I_cm  sigma_total_cm  sigma_stat_cm  dQ_A  smeared_gt5pct  configurations`; the curves the fit steps read |
+| `reduced/per_config/<sample>__<configuration>.dat` | `q_A  I_cm  sigma_stat_cm  spread_rel  dQ_A  merge_weight` over the whole usable range |
+| `reduced/frames/<holder>/<frame>.dat` | every reduced frame on its rings: r, q, I, σ, ratio to the blank, pixels, both usable flags |
+| `reduced/frames_qc.csv` | per reduced frame: fluxes, T, t_eff, distance, dark, usable counts, accept / reason, spot role |
+| `reduced/samples_qc.csv` | per sample: T and roles per configuration and spot, mean T / t_eff / packing fraction, spreads, overlap ratios, merged range, flags |
+| `reduced/standards_qc.csv`, `calibrant.csv`, `dark.csv`, `blanks.csv`, `resolution.csv`, `frame_metrics.csv` | distances and their rings, dark, blank flux and drift, beam widths, masks and centroids |
+| `reduced/exclusions.csv` | every frame left out or rejected, and every fallback (no dark, no merged point), with stage and reason |
+| `manifest.json` | per step: code version, options, every input frame with size and date, outputs |
+
+What to check before fitting: `unclassified.csv` is empty or understood; the distances in `standards_qc.csv` are
+within a fraction of a percent of nominal; the dark rate and the blank drift are small; T lies in the measurable
+window; the overlap ratios in `samples_qc.csv` are near 1; the standard gives the same level in every configuration.
+
+### 10.7 What it does not do, and what is not established
+
+- **No scaling between configurations** and no use of the standard to set the scale: the absolute scale is the
+  direct beam. A wrong μ or density changes `t_eff` and the intensity in proportion. In the validation series μ
+  computed from composition and density differed from the tabulated μ by 2 × 10⁻⁶ relative.
+- **No comparison of the standard with a reference curve**, no model-free descriptors beyond the `describe` step, no
+  SasView / canSAS export of the merged curves.
+- **Desmearing is not done.** dQ is a Gaussian σ; the first points keep the `smeared_gt5pct` flag.
+- **The dark is one number per holder** (no time or position dependence), and σ is not divided by `g` although I
+  is (6 % at the largest angle of the shortest default configuration, less elsewhere).
+- **`g` uses the header distance and q the calibrated one**; the difference is below 10⁻³ for the distances met.
+- **A sample must belong to one holder.** The same name in two holders is an error.
+- **Spread needs two-spot samples.** In a run without any, `σ_total` has no spread term and the sample is flagged.
+- **One-spot samples depend on the rest of the series.** Their spread is the median over the two-spot samples of
+  all the holders reduced together. It enters `σ_total` and, where two configurations overlap, the weights of the
+  merge, hence the merged intensity. Reducing a holder alone or with others can therefore change those curves.
+- **A transmission of 1 or more is not rejected** (only `T < t_min` is): it gives a zero or negative thickness.
+  Read T in `frames_qc.csv`.
+- **A calibrant ring whose fit fails is skipped** without a line in the tables; `calibrant.csv` lists the rings kept.
+- **Resolution needs a direct-beam frame per configuration**; without one dQ is NaN and the sample is flagged.
+- **Reproduction.** On the validation series (three holders, 280 frames, 42 samples) the 42 merged and 126
+  per-configuration files are identical to the stored ones in every printed digit. Intermediate values agree to
+  a few 10⁻⁹ relative with the stored ones (the ring fit depends on the numerical library at the 10⁻¹¹ level)
+  and to 10⁻¹¹ or better with a rerun of the reference code on the same machine. The opt-in test
+  `tests/test_holder_reference.py` repeats the comparison (`HALO_HOLDER_RAW_DIRS`, `HALO_HOLDER_REFERENCE_DIR`,
+  `HALO_HOLDER_SAMPLES_TABLE`).
