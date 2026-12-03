@@ -60,6 +60,13 @@ _Q_REF = 0.0026            # the start grids are written for a window starting n
 
 
 # ------------------------------------------------------------------------------------------- options and inputs
+_OPTIONAL_NUMBERS = ("gate_null_max", "nosmear_qmin")
+_BOUNDS_PAIRS = ("grain_p_bounds", "oz_xi_bounds", "gate_window", "second_rg_bounds")
+_CHOICES = {"gate": ("reference", "none"), "unreferenced": ("offer", "skip")}
+_INT_MINIMUM = {"n_nodes": 2, "prescreen": 1, "max_nfev": 1, "polish_rounds": 0}
+_STRICTLY_POSITIVE = ("norm_qmax", "gate_span", "dbic_min", "visibility_qmax", "report_q", "robust_qmax", "highq_seed_qmin")
+
+
 @dataclass
 class WorkflowOptions:
     floor: float = 0.03                        # relative floor of the weights
@@ -110,7 +117,57 @@ class WorkflowOptions:
         bad = [f for f in o.families if f not in FAMILIES]
         if bad:
             raise KeyError(f"unknown model famil(ies) {bad}; known: {sorted(FAMILIES)}")
+        problems = o.problems()
+        if problems:
+            raise ValueError("invalid fit option(s): " + "; ".join(problems))
         return o
+
+    def problems(self) -> List[str]:
+        """Every value whose kind or range is wrong, as plain sentences (empty when the options are valid)."""
+        ref = WorkflowOptions()
+        out: List[str] = []
+
+        def number(v) -> bool:
+            return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(float(v))
+
+        for name, default in asdict(ref).items():
+            v = getattr(self, name)
+            if name in _OPTIONAL_NUMBERS:
+                if v is not None and not number(v):
+                    out.append(f"{name} must be a number or null, not {v!r}")
+            elif name == "offset_variant":
+                if v is not None and not isinstance(v, Mapping):
+                    out.append(f"offset_variant must be an object or null, not {v!r}")
+            elif isinstance(default, bool):
+                if not isinstance(v, bool):
+                    out.append(f"{name} must be true or false, not {v!r}")
+            elif isinstance(default, int):
+                if not isinstance(v, int) or isinstance(v, bool):
+                    out.append(f"{name} must be a whole number, not {v!r}")
+                elif v < _INT_MINIMUM.get(name, 0):
+                    out.append(f"{name} must be at least {_INT_MINIMUM.get(name, 0)}, not {v!r}")
+            elif isinstance(default, float):
+                if not number(v):
+                    out.append(f"{name} must be a number, not {v!r}")
+                elif v < 0 or (name in _STRICTLY_POSITIVE and v <= 0):
+                    out.append(f"{name} must be {'positive' if name in _STRICTLY_POSITIVE else 'zero or positive'}, not {v!r}")
+            elif isinstance(default, str):
+                if v not in _CHOICES[name]:
+                    out.append(f"{name} must be one of {list(_CHOICES[name])}, not {v!r}")
+            elif name in _BOUNDS_PAIRS:
+                if not (isinstance(v, (tuple, list)) and len(v) == 2 and all(number(x) for x in v)):
+                    out.append(f"{name} must be two numbers [low, high], not {v!r}")
+                elif not float(v[0]) < float(v[1]):
+                    out.append(f"{name}: the first value must be below the second, not {list(v)!r}")
+                elif float(v[0]) < 0:
+                    out.append(f"{name} must not be negative, not {list(v)!r}")
+            elif name == "highq":
+                if not (isinstance(v, (tuple, list)) and len(v) >= 1 and all(x in ("flat", "oz") for x in v)):
+                    out.append(f"highq must be a non-empty list drawn from ['flat', 'oz'], not {v!r}")
+            elif name == "families":
+                if not isinstance(v, (tuple, list)) or not all(isinstance(x, str) for x in v):
+                    out.append(f"families must be a list of names, not {v!r}")
+        return out
 
 
 @dataclass

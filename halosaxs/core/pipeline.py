@@ -941,5 +941,6 @@ def run(config: ProjectConfig, steps: Sequence[str] = STEPS, progress: Progress 
 
 # ------------------------------------------------------------------------------------ public names
 curve_set = _curve_set                      # (cfg, log) -> ({name: Curve}, [paths])
+sample_key = _sample_key                    # (cfg, curve name) -> its key in the samples table
 file_info = _file_info                      # path -> {"path", "size", "mtime"} as stored in the manifest
 write_curve_fits = _write_curve_fits        # one csv per fitted curve
