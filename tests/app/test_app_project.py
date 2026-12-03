@@ -35,16 +35,18 @@ def test_open_project_updates_the_crumb_and_the_recent_list(qapp, window, tmp_pa
 
     def fake(parent, caption, folder, filt):
         asked.append((caption, folder, filt))
-        return str(path), "HALO project (*.json)"
-    monkeypatch.setattr(QFileDialog, "getOpenFileName", staticmethod(fake))
+        return [str(path)], "HALO project or results (*.json)"
+    monkeypatch.setattr(QFileDialog, "getOpenFileNames", staticmethod(fake))
     told = []
     for key, page in window.pages.items():
         monkeypatch.setattr(page, "set_project", lambda state, k=key: told.append(("set", k, state)))
         monkeypatch.setattr(page, "refresh", lambda k=key: told.append(("refresh", k)))
-    window.open_action.trigger()                             # File > Open project…
-    assert len(asked) == 1 and asked[0][0] == "Open project" and "*.json" in asked[0][2]
+    window.open_action.trigger()                             # File > Open…
+    assert len(asked) == 1 and asked[0][0] == "Open" and "*.json" in asked[0][2] and "*.dat" in asked[0][2]
     assert Path(asked[0][1]).is_dir()                         # the dialog starts in a folder that exists
-    assert window.project_path == path.resolve() and window.state is None
+    assert window.project_path is None                        # what the file is is worked out in a job
+    assert window.jobs.wait_idle(20000) and window.project_path == path.resolve()
+    told = told[:len(window.pages) * 2]                       # the first telling: the project is being read
     assert window.crumb.text() == "glass_series ▸ project.json"
     assert window.crumb.file_label.text() == "project.json" and window.crumb.folder_label.text() == "glass_series"
     assert window.crumb.file_label.toolTip() == str(path.resolve())
@@ -138,6 +140,7 @@ def test_a_dropped_file_opens(qapp, window, tmp_path):
     md.setUrls([QUrl.fromLocalFile(str(path))])
     ev = QDropEvent(QPoint(200, 200), Qt.CopyAction, md, Qt.LeftButton, Qt.NoModifier)
     window.dropEvent(ev)
+    assert window.jobs.wait_idle(20000)                       # what was dropped is worked out in a job
     assert window.project_path == path.resolve() and window.crumb.text() == "dropped ▸ project.json"
 
 

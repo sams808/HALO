@@ -23,3 +23,6 @@
   come from the frame headers, with explicit overrides; every constant is an option; every frame left out is
   listed with its reason (`halosaxs.core.holder`, `holder_reduce`, `holder_merge`; METHOD.md section 10).
 - The tabular loader recognises the column names of the instrument's 1D export (`q(A-1)`, `I(q)`, `Sig(q)`).
+- Interface: Open and drag-and-drop accept a project, an output folder, curve files, a folder of curves or a folder
+  of detector frames; new projects are written to a HALO workspace, never next to the data. References, contrast and
+  every fit option are set on screen and saved to the project file.

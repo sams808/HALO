@@ -52,7 +52,7 @@ def test_state_loads_inputs_and_outputs(demo_built):
     from halosaxs.core.fit_workflow import WorkflowResult
     assert isinstance(st.result, WorkflowResult) and list(st.result.curves) == NAMES
     assert st.has_results and st.has_robustness and st.descriptors is not None and len(st.descriptors) == 5
-    assert [s for s, _when, _sec in st.steps_run()] == ["describe", "fit", "robustness", "tables"]
+    assert [s for s, *_rest in st.steps_run()] == ["describe", "fit", "robustness", "tables"]
     assert len(st.summary) == 5 and set(st.comparison["curve"]) == set(NAMES) and len(st.parameters) > 20
     assert st.stale.kind == "match" and st.stale.sentence == "results match the current inputs"
     assert st.notices() == []                                   # the clean demo raises no notice
@@ -142,7 +142,7 @@ def test_notices_fire_on_bad_inputs_only(tmp_path, demo_built, window, open_proj
 
 # ----------------------------------------------------------------------------- the pages
 def test_empty_states_say_the_next_step(qapp, window, tmp_path, open_project):
-    assert [b.text() for b in window.project.empty.buttons] == ["Open project…", "New demo project…"]
+    assert [b.text() for b in window.project.empty.buttons] == ["Open…", "Open folder…", "New demo project…"]
     for page in window.pages.values():
         assert not page.empty.isHidden() and page.content.isHidden()
     from halosaxs.demo import write_demo
@@ -177,11 +177,13 @@ def test_every_page_fills_from_the_state(qapp, window, demo_built, open_project)
     assert [ln.split(" · ")[0] for ln in p.fields["steps"].text().splitlines()] == ["describe", "fit", "robustness", "tables"]
     assert p.stale_chip.text() == "results up to date" and p.stale_label.text() == "results match the current inputs"
     assert p.curves_table.text_of("textured", "Reference") == "ref_b"
-    assert p.curves_table.text_of("ref_a", "Reference") == "is a reference"
+    assert p.curves_table.text_of("ref_a", "Reference") == "none"
+    assert p.curves_table.text_of("ref_a", "Reference of") == "2 curves" and p.curves_table.text_of("plain", "Reference of") == ""
+    assert p.curves_table.text_of("plain", "Columns read") == "q_A, I_cm, sigma_total_cm, dQ_A"
     assert p.curves_table.text_of("particles", "Contrast (10¹⁰ cm⁻²)") == "8"
     assert p.curves_table.text_of("plain", "q range (Å⁻¹)") == "0.0026 – 0.7"
     assert p.options_table.rowCount() == len(st.option_rows())
-    assert p.options_table.text_of("prescreen", "Differs") == "changed" and p.options_table.text_of("floor", "Differs") == "default"
+    assert p.options.reset_buttons() == ["highq", "families", "second_population", "prescreen"]       # the changed ones
     assert p.options_table.text_of("families", "Value") == "[teubner_strey, sphere]"
     assert p.run_btn.isEnabled() and p.out_btn.isEnabled()
     # Curves
@@ -667,7 +669,7 @@ def test_new_demo_project_is_written_by_the_engine_and_opened(qapp, window, tmp_
     folder = tmp_path / "my demo"
     folder.mkdir()
     monkeypatch.setattr(QFileDialog, "getExistingDirectory", staticmethod(lambda *a, **k: str(folder)))
-    window.project.empty.buttons[1].click()                      # 'New demo project…' of the empty state
+    window.project.empty.buttons[2].click()                      # 'New demo project…' of the empty state
     assert wait_for(lambda: window.state is not None and not window.loading and window.jobs.idle(), 60)
     assert window.project_path == (folder / "demo_project.json").resolve()
     assert sorted(p.name for p in folder.iterdir()) == ["curves", "demo_project.json", "demo_samples.csv",

@@ -169,8 +169,9 @@ class _Item(QTableWidgetItem):
 
 
 def cell(text, sort=None, tone: str | None = None, tip: str = "", bold: bool = False, icon: bool = True,
-         right: bool = False) -> dict:
-    return {"text": str(text), "sort": sort, "tone": tone, "tip": tip, "bold": bold, "icon": icon, "right": right}
+         right: bool = False, edit: bool = False) -> dict:
+    return {"text": str(text), "sort": sort, "tone": tone, "tip": tip, "bold": bold, "icon": icon, "right": right,
+            "edit": edit}
 
 
 def fcell(v, digits: int = 1, **kw) -> dict:
@@ -191,6 +192,7 @@ class DataTable(QTableWidget):
     (tab-separated, with the header). Rows carry a key (row_key) that survives sorting."""
 
     row_picked = Signal(str)
+    cell_edited = Signal(str, str, str)      # row key, column title, the text typed (cells filled with edit=True)
 
     def __init__(self, sortable: bool = True, parent: QWidget | None = None):
         super().__init__(0, 0, parent)
@@ -206,6 +208,7 @@ class DataTable(QTableWidget):
         self.setContextMenuPolicy(Qt.CustomContextMenu)
         self.customContextMenuRequested.connect(self._menu)
         self.itemSelectionChanged.connect(self._picked)
+        self.itemChanged.connect(self._changed)
         self.horizontalHeader().setHighlightSections(False)
         self.horizontalHeader().setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         theme.on_theme_changed(self, lambda _s: theme.refill_tones(self))
@@ -217,6 +220,7 @@ class DataTable(QTableWidget):
         self._filling = True
         try:
             self.setSortingEnabled(False)
+            editable = False
             self.clear()
             self.setColumnCount(len(headers))
             self.setRowCount(len(rows))
@@ -242,12 +246,18 @@ class DataTable(QTableWidget):
                         it.setFont(f)
                     if d["tone"]:
                         theme.set_item_tone(it, d["tone"], icon=d["icon"])
+                    if d.get("edit"):
+                        editable = True
+                    else:
+                        it.setFlags(it.flags() & ~Qt.ItemIsEditable)
                     if c == 0:
                         it.setData(Qt.UserRole, keys[r] if keys else str(r))
                     self.setItem(r, c, it)
             head = self.horizontalHeader()
             for c in range(len(headers)):
                 head.setSectionResizeMode(c, QHeaderView.ResizeToContents)
+            self.setEditTriggers((QAbstractItemView.DoubleClicked | QAbstractItemView.EditKeyPressed
+                                  | QAbstractItemView.SelectedClicked) if editable else QAbstractItemView.NoEditTriggers)
             self._stretch = (len(headers) - 1 if stretch is None else stretch) if headers else -1
             self._place_stretch()
             self.setSortingEnabled(self._sortable)
@@ -287,6 +297,9 @@ class DataTable(QTableWidget):
 
     def current_key(self) -> str:
         rows = sorted({i.row() for i in self.selectedIndexes()})
+        cur = self.currentRow()
+        if cur in rows:                         # with several rows selected: the one clicked last
+            return self.row_key(cur)
         return self.row_key(rows[0]) if rows else ""
 
     def select_key(self, key: str, quiet: bool = False) -> bool:
@@ -306,6 +319,36 @@ class DataTable(QTableWidget):
             key = self.current_key()
             if key:
                 self.row_picked.emit(key)
+
+    def _changed(self, item) -> None:
+        if not self._filling and item is not None:
+            self.cell_edited.emit(self.row_key(item.row()), self.headers()[item.column()], item.text())
+
+    def selected_keys(self) -> list[str]:
+        """The keys of every selected row, top to bottom."""
+        return [self.row_key(r) for r in sorted({i.row() for i in self.selectedIndexes()})]
+
+    def select_keys(self, keys) -> None:
+        """Select these rows without telling anyone (after a refill)."""
+        was = self._filling
+        self._filling = True
+        try:
+            self.clearSelection()
+            mode = self.selectionMode()
+            self.setSelectionMode(QAbstractItemView.MultiSelection)
+            for k in keys:
+                r = self.row_of(k)
+                if r >= 0:
+                    self.selectRow(r)
+            self.setSelectionMode(mode)
+        finally:
+            self._filling = was
+
+    def edit_cell(self, key: str, header: str, text: str) -> None:
+        """Type `text` into a cell as the user would (the edit is announced through cell_edited)."""
+        r, hs = self.row_of(key), self.headers()
+        if r >= 0 and header in hs:
+            self.item(r, hs.index(header)).setText(text)
 
     # ------------------------------------------------------------------ text
     def headers(self) -> list[str]:

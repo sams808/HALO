@@ -15,6 +15,7 @@ DEFAULTS = {
     "appearance": "system",          # system / light / dark
     "text_size": "normal",           # normal / large / larger
     "open_last_project": True,
+    "workspace_dir": "",             # where new projects are written ("" = Documents/HALO)
 }
 APPEARANCES = (("system", "follow the system"), ("light", "light"), ("dark", "dark"))
 TEXT_SIZE_LABELS = (("normal", "normal"), ("large", "large"), ("larger", "larger"))
@@ -31,6 +32,22 @@ def get(key: str):
         except (TypeError, ValueError):
             return d
     return str(v)
+
+
+def workspace_dir():
+    """The folder new projects are written into (never the data folder): HALO_WORKSPACE_DIR, else the folder chosen in
+    Settings, else Documents/HALO."""
+    import os
+    from pathlib import Path
+    from halosaxs.app.intake import default_workspace
+    if os.environ.get("HALO_WORKSPACE_DIR"):
+        return Path(os.environ["HALO_WORKSPACE_DIR"])
+    chosen = get("workspace_dir").strip()
+    if chosen:
+        return Path(chosen)
+    from PySide6.QtCore import QStandardPaths
+    docs = QStandardPaths.writableLocation(QStandardPaths.DocumentsLocation)
+    return Path(docs) / "HALO" if docs else default_workspace()
 
 
 class SettingsNotifier(QObject):
@@ -93,6 +110,21 @@ class SettingsDialog(QDialog):
         self.open_last = QCheckBox("open the last project at start")
         self.open_last.setChecked(get("open_last_project"))
         form.addRow("", self.open_last)
+        from PySide6.QtWidgets import QHBoxLayout, QLineEdit, QPushButton
+        self.workspace = QLineEdit(get("workspace_dir"))
+        self.workspace.setPlaceholderText(str(workspace_dir()))
+        self.workspace.setToolTip("Where HALO writes the project it creates around curves you open (project.json, its "
+                                  "samples table and its output folder). Never the folder of the data. Empty: Documents/HALO.")
+        self.workspace.setAccessibleName("folder for new projects")
+        browse = QPushButton("Choose…")
+        browse.clicked.connect(self._browse_workspace)
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 0, 0, 0)
+        row.addWidget(self.workspace, 1)
+        row.addWidget(browse)
+        holder = QWidget()
+        holder.setLayout(row)
+        form.addRow("new projects in", holder)
         lay.addLayout(form)
         note = QLabel("What a fit does (options, references, contrasts, figures) is set in the project file, not here.")
         note.setObjectName("muted")
@@ -105,8 +137,15 @@ class SettingsDialog(QDialog):
         lay.addWidget(buttons)
         self.setMinimumWidth(420)
 
+    def _browse_workspace(self) -> None:
+        from PySide6.QtWidgets import QFileDialog
+        folder = QFileDialog.getExistingDirectory(self, "Folder for new projects", self.workspace.text() or str(workspace_dir()))
+        if folder:
+            self.workspace.setText(folder)
+
     def accept(self) -> None:
         s = settings()
+        s.setValue("workspace_dir", self.workspace.text().strip())
         s.setValue("open_last_project", self.open_last.isChecked())
         s.setValue("appearance", self.appearance.currentData())
         s.setValue("text_size", self.text_size.currentData())

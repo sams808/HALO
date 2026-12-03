@@ -13,7 +13,16 @@ from __future__ import annotations
 
 from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
-from halosaxs.app.widgets import EmptyState, page_scroll
+from halosaxs.app.widgets import EmptyState, fit_height, page_scroll
+
+
+class _FlatLayout(QVBoxLayout):
+    """The layout between a page and its scroll area. A scroll area gives a height-for-width page the height its
+    wrapped labels would like, not the height it needs, and then scrolls a page that fits: this layout reports
+    the page's plain minimum instead, so the page scrolls only when it really cannot fit."""
+
+    def hasHeightForWidth(self) -> bool:        # noqa: N802
+        return False
 
 
 class Page(QWidget):
@@ -39,10 +48,18 @@ class Page(QWidget):
         body_lay.setContentsMargins(0, 0, 0, 0)
         body_lay.setSpacing(0)
         self.content = QWidget()                 # the page's own widgets (hidden while the empty state shows)
-        self.scroll = page_scroll(self.content)  # a window too low for them scrolls the page, never squeezes a plot
+        holder = QWidget()
+        hold = _FlatLayout(holder)
+        hold.setContentsMargins(0, 0, 0, 0)
+        hold.addWidget(self.content)
+        self.scroll = page_scroll(holder)        # a window too low for them scrolls the page, never squeezes a plot
+        # while the page scrolls, its cards keep clear of the scroll bar
+        self.scroll.verticalScrollBar().rangeChanged.connect(
+            lambda _lo, hi, lay=hold: lay.setContentsMargins(0, 0, 10 if hi > 0 else 0, 0))
         body_lay.addWidget(self.scroll)
         self.empty = EmptyState(self.empty_text(), self.empty_buttons(), icon=self.key or None, parent=self.body)
         self.build()
+        fit_height(self.content)                 # ... and its minimum is what its wrapped rows need at its width
         self.show_empty()
 
     # ------------------------------------------------------------------ for the subclasses

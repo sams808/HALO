@@ -4,7 +4,7 @@ project's output folder, and the comparison with another run.
 Each action calls the engine's own writer in the window's one engine job:
   figures   pipeline.run(config with figures.formats / dpi / style, ['figures'])
   tables    pipeline.run(config with tables.formats, ['tables'])
-  fit CSVs  pipeline._write_curve_fits(WorkflowResult.load(fits.json), <output>/fits)
+  fit CSVs  pipeline.write_curve_fits(WorkflowResult.load(fits.json), <output>/fits)
   SasView   sector_batch.export_sasview(load_reduced_folder(<output>/curves), <output>/curves_sasview)
   compare   halosaxs.compare.compare_outputs(other folder, this output folder)
 """
@@ -285,6 +285,13 @@ class ExportPage(Page):
             return
         busy = engine_busy(self)
         wait = "a run is in progress"
+        if st.read_only:                        # results opened without their project: nothing is written there
+            why = "results only: open the project file to write from it"
+            for b in (self.fig_btn, self.tab_btn, self.fits_btn, self.sasview_btn):
+                set_enabled(b, False, why)
+            set_enabled(self.cmp_btn, st.has_results, "no fits.json in this folder")
+            set_enabled(self.folder_btn, True)
+            return
         has_fig = any(b.isChecked() for b in self.fig_formats.values())
         has_tab = any(b.isChecked() for b in self.tab_formats.values())
         set_enabled(self.fig_btn, bool(st.curves) and has_fig and not busy,
@@ -376,7 +383,7 @@ class ExportPage(Page):
             from halosaxs.core.fit_workflow import WorkflowResult
             progress(0, 1, "per-curve fit files")
             result = WorkflowResult.load(str(out / "fits.json"))
-            paths = pipeline._write_curve_fits(result, str(out / "fits"))
+            paths = pipeline.write_curve_fits(result, str(out / "fits"))
             progress(1, 1, "done")
             return "per-curve fit CSVs", _file_rows(paths), False
         return self._start(job, "writing the per-curve fit CSVs")

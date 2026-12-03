@@ -56,7 +56,7 @@ def test_pages_are_placeholders_with_hooks(window):
         assert isinstance(page.empty, EmptyState) and not page.empty.isHidden()
         assert title in page.empty.text() and page.sentence in page.empty.text()
         assert page.set_project(None) is None and page.refresh() is None      # no-op hooks
-    assert [b.text() for b in window.project.empty.buttons] == ["Open project…", "New demo project…"]
+    assert [b.text() for b in window.project.empty.buttons] == ["Open…", "Open folder…", "New demo project…"]
 
 
 @pytest.mark.parametrize("key", KEYS)
@@ -123,7 +123,8 @@ def test_navigation_helpers(window):
 
 def test_menus(window):
     assert [a.text().replace("&", "") for a in window.menuBar().actions()] == ["File", "View", "Help"]
-    assert _menu_texts(window.menus["file"]) == ["Open project…", "Reload", "Settings…", "Quit"]
+    assert _menu_texts(window.menus["file"]) == ["Open…", "Open folder…", "Save project", "Save project as…", "Reload",
+                                                 "Settings…", "Quit"]
     assert _menu_texts(window.menus["view"]) == ["Appearance", "Text size", "Go to", "Full screen"]
     assert _menu_texts(window.menus["help"]) == ["Method", "Keyboard shortcuts", f"About {APP_NAME}"]
     assert [a.text() for a in window.goto_actions.values()] == [t for _k, t in PERSPECTIVES]
@@ -151,7 +152,7 @@ def test_keyboard_shortcuts_dialog_lists_the_window(window, monkeypatch):
     text = shown[0].text()
     for n, (_key, title) in enumerate(PERSPECTIVES, start=1):
         assert f"Go to\t{title}\t{QKeySequence(f'Ctrl+{n}').toString(QKeySequence.NativeText)}" in text
-    assert "File\tOpen project…" in text and "General\tCancel the running task\tEsc" in text
+    assert "File\tOpen…\tCtrl+O" in text and "File\tSave project\tCtrl+S" in text and "General\tCancel the running task\tEsc" in text
     sections = [r[0] for r in shown[0].rows]
     assert sections.index("File") < sections.index("View") < sections.index("Go to") < sections.index("Help")
 

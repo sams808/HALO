@@ -110,6 +110,7 @@ def _isolated_settings(tmp_path, monkeypatch):
     """Never touch the user's real QSettings (registry / plist) or log folder from a test."""
     monkeypatch.setenv("HALO_SETTINGS_DIR", str(tmp_path / "settings"))
     monkeypatch.setenv("HALO_LOG_DIR", str(tmp_path / "logs"))
+    monkeypatch.setenv("HALO_WORKSPACE_DIR", str(tmp_path / "workspace"))      # new projects: never Documents/HALO
 
 
 @pytest.fixture(scope="session")

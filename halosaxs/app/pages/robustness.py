@@ -279,7 +279,7 @@ class RobustnessPage(Page):
     def _sync_buttons(self) -> None:
         st = self.state
         busy = engine_busy(self)
-        ready = st is not None and st.ok and st.has_results
+        ready = st is not None and st.ok and st.has_results and not st.read_only
         any_structural = ready and any(c.structural for c in st.result.curves.values())
         why = "a run is in progress" if busy else ("no curve has a retained structural model" if ready else "run the fit step first")
         set_enabled(self.run_btn, bool(any_structural) and not busy, why)
@@ -291,7 +291,7 @@ class RobustnessPage(Page):
     def run_robustness(self):
         """The robustness step of the pipeline, as the window's engine job; the outputs are read again when it ends."""
         st = self.state
-        if st is None or not st.ok or not st.has_results:
+        if st is None or not st.ok or not st.has_results or st.read_only:
             return None
         cfg = st.config
         return submit_engine(self, lambda progress: run_pipeline(cfg, ["robustness"], progress), "running robustness",
