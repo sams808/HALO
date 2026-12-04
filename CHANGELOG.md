@@ -26,3 +26,5 @@
 - Interface: Open and drag-and-drop accept a project, an output folder, curve files, a folder of curves or a folder
   of detector frames; new projects are written to a HALO workspace, never next to the data. References, contrast and
   every fit option are set on screen and saved to the project file.
+- Library interface: `import halosaxs` exposes reading, fitting, robustness, models, contrast, holder reduction and
+  projects as documented functions (`docs/LIBRARY.md`).

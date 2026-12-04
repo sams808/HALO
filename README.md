@@ -80,6 +80,22 @@ Curves are named-column text tables with q in 1/Å, I in 1/cm, and preferably σ
 ([docs/METHOD.md](docs/METHOD.md), section 1). `halo compare STORED RERUN` tells whether a rerun reproduces a stored
 output folder.
 
+## As a Python library
+
+```python
+import halosaxs as hs
+
+parent_a = hs.read_curve("parent_a.dat")
+parent_b = hs.read_curve("parent_b.dat")
+sample = hs.read_curve("sample.dat")
+fit = hs.fit_series([parent_a, parent_b, sample], references={sample.name: parent_a.name})
+print(fit.verdict(sample.name))
+print(fit.summary().T)
+```
+
+The same functions as the command line and the interface, with the same numbers: reading curves, fitting a series,
+robustness, models, contrast, reduction of detector frames, projects. See [docs/LIBRARY.md](docs/LIBRARY.md).
+
 ## What HALO does not tell
 
 Morphology from a peak alone, volume fractions without a contrast, sizes outside the measured q window, and anything
