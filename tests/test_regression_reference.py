@@ -40,7 +40,8 @@ def test_rerun_reproduces_the_stored_outputs(tmp_path):
     with open(project, "w", encoding="utf-8") as fh:
         json.dump(cfg, fh, indent=2)
     with open(os.path.join(stored, "manifest.json"), encoding="utf-8") as fh:
-        steps = [s for s in ("describe", "fit", "robustness", "tables") if s in json.load(fh).get("steps", {})]
+        stored_steps = json.load(fh).get("steps", {})
+    steps = [s for s in ("describe", "fit", "robustness", "tables") if s in stored_steps]
     assert cli.main(["run", project, "--steps", *steps]) == 0
     c = compare_outputs(stored, out)
     print("\n".join(c.lines()))

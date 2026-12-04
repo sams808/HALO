@@ -651,9 +651,9 @@ def test_options_are_edited_validated_reset_and_saved(qapp, window, data, worksp
     assert ed.reset_buttons() == ["highq", "gate_window", "unreferenced", "second_population", "prescreen"]
     assert window.crumb.dirty() and "5 options differ from the defaults" in ed.note.text()
     # refused values: said under the table, nothing changes
-    for key, text, why in (("floor", "abc", "a number is expected"), ("gate_window", "[0.1, 0.006]", "lower limit must be below"),
-                           ("gate_window", "0.01", "2 numbers are expected"), ("smear", "maybe", "true or false is expected"),
-                           ("gate", "sometimes", "one of reference, none is expected"),
+    for key, text, why in (("floor", "abc", "floor must be a number"), ("gate_window", "[0.1, 0.006]", "the first value must be below the second"),
+                           ("gate_window", "0.01", "must be two numbers"), ("smear", "maybe", "must be true or false"),
+                           ("gate", "sometimes", "must be one of"),
                            ("families", "[sphere, cube]", "unknown model famil")):
         was = t.text_of(key, "Value")
         typed(key, text)

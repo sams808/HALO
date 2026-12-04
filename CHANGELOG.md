@@ -1,6 +1,10 @@
 # Changelog
 
-## 0.9.0 (2026-12-03)
+## 0.9.0 (2026-12-04)
+- **Standard errors corrected.** They now come from a column-scaled central-difference Jacobian inverted by SVD
+  (`physical_fit.standard_errors`). The optimiser's unscaled inversion, used before, lost most of its digits on
+  badly scaled parameters: the grain-law errors were 2–3 times too small, structural errors were within about
+  10 %. Fitted values, χ², BIC and every retained model are unchanged; the robustness tolerance uses the new errors.
 - The SAXS engine of PRISM (github.com/sams808/PRISM, commit de9586e) as a standalone package: `halosaxs`, command
   `halo`. Fit engine, workflow, frame reduction, descriptors, figures, tables and their tests are moved with only
   their import lines changed. A rerun of the reference project gives the stored tables to the last digit.

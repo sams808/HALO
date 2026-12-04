@@ -2,12 +2,23 @@ cff-version: 1.2.0
 message: "If you use HALO, please cite it as below."
 title: "HALO: small-angle X-ray scattering of powders and glasses in absolute units"
 type: software
+abstract: >-
+  HALO reduces small-angle X-ray scattering detector frames to absolute curves and fits them with a
+  model-free reference gate, physically constrained models (polydisperse spheres, Teubner-Strey,
+  Debye-Anderson-Brumberger, unified levels), explicit selection rules and robustness variants, for
+  powders and glasses. Command line, Python library and desktop interface.
 authors:
   - family-names: Soudani
     given-names: Sami
     orcid: "https://orcid.org/0009-0001-9301-2566"
 version: 0.9.0
-date-released: 2026-12-03
+date-released: 2026-12-04
 license: MIT
 repository-code: "https://github.com/sams808/HALO"
-# doi: added when the first release is archived.
+keywords:
+  - small-angle X-ray scattering
+  - SAXS
+  - glass
+  - powders
+  - absolute intensity
+  - model selection

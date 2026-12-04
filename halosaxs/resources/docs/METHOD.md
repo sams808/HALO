@@ -144,6 +144,14 @@ the blocks refer to, here `composition` (e.g. `50(SiO2)25(Na2O)25(B2O3)`), `dens
   is sensitive to last-digit changes of the input, and the continuation makes the minimum found reproducible.
 - **At-bound flag.** A parameter is flagged when it lies within 1 % of a bound, measured on a log scale for ranges
   wider than ×50. A zero lower bound counts only below 10⁻⁴ of the upper bound.
+- **Standard errors.** The covariance at the solution is (JᵀJ)⁻¹ × χ²_red, with J the Jacobian of the residual vector
+  by central differences in each free parameter (relative step 10⁻⁵, one-sided next to a bound), its columns scaled to
+  unit norm and inverted through a singular-value decomposition. The scaling is necessary: a power-law prefactor near
+  10⁻⁸ next to an exponent near 4 gives JᵀJ a condition number near 10²⁰. Versions before 0.9.0 took the optimiser's
+  own unscaled inversion, which made the grain-law errors 2–3 times too small; values, χ², BIC and every decision were
+  not affected. When the Jacobian is rank-deficient (a parameter with no effect, two degenerate terms) no standard
+  error is reported. With the 3 % floor, χ²_red is often well below 1, and the errors scale with it: they describe the
+  curvature of this objective, not a calibrated noise model.
 
 ### 3.2 Base
 

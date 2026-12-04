@@ -17,7 +17,7 @@ Every candidate that was tried stays in the output with the reason it was retain
 described in [docs/METHOD.md](docs/METHOD.md), the functions in [docs/API.md](docs/API.md). Assistants and scripts
 that drive HALO should read [AGENTS.md](AGENTS.md).
 
-Status: version 0.9.0, in development, not released yet. See [CHANGELOG.md](CHANGELOG.md).
+Status: version 0.9.0, the first archived release. See [CHANGELOG.md](CHANGELOG.md).
 
 ## Installation
 
@@ -110,8 +110,8 @@ pytest
 
 ## How to cite
 
-Until the first archived release, cite the repository and the version. `CITATION.cff` carries the metadata; the DOI
-will be added there and here when the release is archived.
+Cite the version you used. `CITATION.cff` carries the metadata (GitHub's "Cite this repository"), and each release
+is archived on Zenodo with its own DOI.
 
 ## License
 

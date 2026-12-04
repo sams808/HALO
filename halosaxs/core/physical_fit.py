@@ -7,6 +7,12 @@ by lmfit / scipy least_squares (trust-region reflective, native bounds). Several
 wins. A result carries values, standard errors, at-bound flags, chi2, BIC = chi2 + k ln n, AIC, the smeared
 component curves and the normalised residuals, and round-trips through JSON (``to_dict`` / ``from_dict``).
 
+Standard errors (``standard_errors``): the covariance (J^T J)^-1 x chi2_red at the solution, with J the Jacobian of
+the residual vector by central differences in each free parameter (one-sided inside a bound), its columns scaled to
+unit norm and inverted through a singular-value decomposition. The scaling matters: a power-law prefactor ~1e-8 next
+to an exponent ~4 gives J^T J a condition number of ~1e20, and inverting it unscaled (as the optimiser's own
+covariance does) loses most of the digits. Multiplying by chi2_red follows the usual least-squares convention.
+
 Model-free evidence used by the workflow (halosaxs.core.fit_workflow):
   ``residual_runs``    runs of consecutive normalised residuals of one sign beyond a threshold, with their q span;
   ``reference_ratio``  the ratio of a curve to a reference curve after subtracting each one's high-q term,
@@ -266,19 +272,83 @@ def fit_physical(name: str, q: np.ndarray, I: np.ndarray, sigma: np.ndarray, ter
             break
         chi2, r = c2, r2
     vals = r.params.valuesdict()
-    pres = {k: ParamResult(float(p.value), None if p.stderr is None else float(p.stderr), bool(p.vary),
+    free = [k for k, p in r.params.items() if p.vary]
+    errors, _why = standard_errors(terms, vals, {k: (float(p.min), float(p.max)) for k, p in r.params.items()}, free,
+                                   qf, lnI, w, dqf, n_nodes, chi2)
+    pres = {k: ParamResult(float(p.value), (errors or {}).get(k) if p.vary else None, bool(p.vary),
                            float(p.min), float(p.max), bool(p.vary and is_at_bound(p.value, p.min, p.max)))
             for k, p in r.params.items()}
-    k_free = int(sum(1 for p in r.params.values() if p.vary))
+    k_free = len(free)
     n = int(qf.size)
     comps = model_components(terms, vals, qf, dqf, n_nodes)
     model = np.sum(list(comps.values()), axis=0)
     return PhysFitResult(
         name=name, terms=list(terms), params=pres, n_points=n, n_free=k_free, chi2=chi2,
         bic=chi2 + k_free * math.log(n), aic=chi2 + 2 * k_free, success=bool(r.success), message=str(r.message),
-        covariance_ok=bool(r.covar is not None), q=qf, I=If, model=model, components=comps,
+        covariance_ok=errors is not None, q=qf, I=If, model=model, components=comps,
         residual=(np.log(model) - lnI) * w, floor=floor, smeared=dqf is not None,
         n_excluded=int((~ok).sum()), excluded_reason="; ".join(reasons) or "none")
+
+
+# ------------------------------------------------------------------------------------------- standard errors
+STDERR_REL_STEP = 1e-5          # relative finite-difference step (results stable from 1e-3 to 1e-6, see tests)
+STDERR_RANK_RTOL = 1e-8         # singular values below this fraction of the largest: covariance undefined
+
+
+def standard_errors(terms: Sequence[TermSpec], values: Dict[str, float], bounds: Dict[str, Tuple[float, float]],
+                    free: Sequence[str], q: np.ndarray, lnI: np.ndarray, w: np.ndarray, dq: Optional[np.ndarray],
+                    n_nodes: int, chi2: float) -> Tuple[Optional[Dict[str, float]], str]:
+    """Standard errors of the free parameters at a solution: sqrt(diag((J^T J)^-1) x chi2 / (n - k)).
+
+    J is the Jacobian of the residual vector r = (ln M - ln I) w by central differences (relative step
+    ``STDERR_REL_STEP``; one-sided when the central step would cross a bound), with its columns scaled to unit norm
+    before an SVD inversion. Returns ``(None, reason)`` when the covariance is undefined: a parameter with no effect
+    on the residuals, a rank-deficient Jacobian, or no degree of freedom left.
+    """
+    free = list(free)
+    n, k = int(q.size), len(free)
+    if k == 0:
+        return {}, "no free parameter"
+    if n <= k:
+        return None, f"{n} points for {k} free parameters"
+
+    def resid(vals: Dict[str, float]) -> np.ndarray:
+        m = np.sum(list(model_components(terms, vals, q, dq, n_nodes).values()), axis=0)
+        return (np.log(np.clip(m, 1e-300, None)) - lnI) * w
+
+    J = np.empty((n, k))
+    for j, name in enumerate(free):
+        v = float(values[name])
+        lo, hi = bounds[name]
+        if v != 0.0:
+            h = STDERR_REL_STEP * abs(v)
+        elif np.isfinite(lo) and np.isfinite(hi) and hi > lo:
+            h = STDERR_REL_STEP * (hi - lo)
+        else:
+            h = STDERR_REL_STEP
+        up, dn = dict(values), dict(values)
+        if v + h <= hi and v - h >= lo:
+            up[name], dn[name] = v + h, v - h
+            J[:, j] = (resid(up) - resid(dn)) / (2.0 * h)
+        elif v + h <= hi:
+            up[name] = v + h
+            J[:, j] = (resid(up) - resid(values)) / h
+        elif v - h >= lo:
+            dn[name] = v - h
+            J[:, j] = (resid(values) - resid(dn)) / h
+        else:
+            return None, f"{name}: no room for a finite difference inside its bounds"
+    if not np.all(np.isfinite(J)):
+        return None, "non-finite Jacobian"
+    scale = np.linalg.norm(J, axis=0)
+    if np.any(scale == 0):
+        dead = [free[j] for j in np.flatnonzero(scale == 0)]
+        return None, f"no effect on the residuals: {', '.join(dead)}"
+    _, s, vt = np.linalg.svd(J / scale, full_matrices=False)
+    if s[-1] < STDERR_RANK_RTOL * s[0]:
+        return None, f"rank-deficient Jacobian (singular-value ratio {s[-1] / s[0]:.1e})"
+    cov = ((vt.T / s ** 2) @ vt) / np.outer(scale, scale) * (chi2 / (n - k))
+    return {name: float(np.sqrt(cov[j, j])) for j, name in enumerate(free)}, "ok"
 
 
 # ------------------------------------------------------------------------------------------- model-free evidence
