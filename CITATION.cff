@@ -15,6 +15,14 @@ version: 0.9.0
 date-released: 2026-12-04
 license: MIT
 repository-code: "https://github.com/sams808/HALO"
+doi: "10.5281/zenodo.24841925"            # all versions; each release has its own DOI on Zenodo
+identifiers:
+  - type: doi
+    value: "10.5281/zenodo.24841925"
+    description: "All versions (concept DOI)"
+  - type: doi
+    value: "10.5281/zenodo.24841926"
+    description: "Version 0.9.0"
 keywords:
   - small-angle X-ray scattering
   - SAXS

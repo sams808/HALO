@@ -1,5 +1,7 @@
 # HALO
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24841925.svg)](https://doi.org/10.5281/zenodo.24841925)
+
 Small-angle X-ray scattering (SAXS) of powders and glasses in absolute units.
 
 HALO answers three questions about each curve, in this order:
@@ -110,8 +112,14 @@ pytest
 
 ## How to cite
 
-Cite the version you used. `CITATION.cff` carries the metadata (GitHub's "Cite this repository"), and each release
-is archived on Zenodo with its own DOI.
+Cite the version you used. Each release is archived on Zenodo with its own DOI; the DOI
+[10.5281/zenodo.24841925](https://doi.org/10.5281/zenodo.24841925) always resolves to the latest version and lists
+every version. Version 0.9.0: [10.5281/zenodo.24841926](https://doi.org/10.5281/zenodo.24841926).
+
+> Soudani, S. (2026). HALO: small-angle X-ray scattering of powders and glasses in absolute units (Version 0.9.0)
+> [Computer software]. Zenodo. https://doi.org/10.5281/zenodo.24841926
+
+`CITATION.cff` carries the same metadata (GitHub's "Cite this repository").
 
 ## License
 
